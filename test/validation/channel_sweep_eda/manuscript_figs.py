@@ -65,7 +65,13 @@ PC = {8: "#0072B2", 12: "#E69F00", 16: "#009E73"}          # Okabe-Ito, one colo
 NM = {8: "o", 16: "s", 32: "^", 64: "D", 128: "v"}          # one marker per slab count N
 GREY = "#777777"
 PS, RANKS = (8, 12, 16), (4, 6, 8, 12)
-FLOOR = (1e-9, 1e-8)       # spread of repeated compressed runs (printed below), shaded
+FLOOR = None               # spread of repeated compressed runs, shaded if set: pre-merge (1e-9, 1e-8);
+                           # post-merge (HBStorch_new) repeats agree to 1e-13..5e-9 (printed below), far
+                           # below the plotted errors, so no band
+def floorband(a):
+    if FLOOR:
+        a.axhspan(*FLOOR, color="#eeeeee", lw=0, zorder=-5)
+FLOORLEG = [Line2D([], [], color="#eeeeee", lw=6, label="repeat-run spread")] if FLOOR else []
 
 
 def save(fig, name):
@@ -441,6 +447,33 @@ if LAY9:
     a.set_ylim(0, 1.18 * max(GB * m["total"] for _, m in bars))
     for i, (a, t) in enumerate(zip(ax, ("memory vs. problem size ($N$ = 8)", "composition, largest layouts"))):
         tidy(a); a.set_title("(%s) %s" % ("ab"[i], t), fontsize=8.5, loc="left")
+    save(fig, "fig9_memory_2panel")         # earlier, more detailed version (not in the manuscript)
+
+    # one-panel version (manuscript): largest N = 8 layout per p, dense | HBS, three components
+    MEM3 = ((("cache",), "leaf cache (GPU)", "#56B4E9"), (("mumps", "slab", "other"), "slab solvers", "#0072B2"),
+            (("smap", "ifac"), "interface (S-maps + factorization)", "#D55E00"))
+    fig, a = plt.subplots(figsize=(3.5, 2.6))
+    x, xt, ticks, tl = 0.0, [], [], []
+    for p, n in big:
+        for nm, m in (("dense", mem(p, n)), ("HBS", mem(p, n, s="rbhbs"))):
+            y0 = 0.0
+            for ks, _, c in MEM3:
+                v = GB * sum(m[k] for k in ks)
+                a.bar(x, v, bottom=y0, width=0.8, color=c, edgecolor="white", lw=0.3)
+                y0 += v
+            a.text(x, y0 + 0.3, "%.1f" % y0, ha="center", va="bottom", fontsize=6.5)
+            ticks.append(x); tl.append(nm); x += 1
+        xt.append((x - 1.5, "$p$ = %d, %s\n%.1fM DoF" % (p, leaves(n), mem(p, n)["dof"] / 1e6)))
+        x += 0.5
+    a.set_xticks(ticks); a.set_xticklabels(tl, fontsize=7)
+    for xc, s in xt:
+        a.text(xc, -0.13, s, transform=matplotlib.transforms.blended_transform_factory(a.transData, a.transAxes),
+               ha="center", va="top", fontsize=7)
+    a.set_ylabel("memory held after setup  [GB]")
+    a.legend(handles=[matplotlib.patches.Patch(color=c, label=l) for _, l, c in MEM3][::-1],
+             loc="upper left", fontsize=6.5, handlelength=1.2)
+    a.set_ylim(0, 1.45 * max(GB * mem(p, n)["total"] for p, n in big))
+    tidy(a); a.set_title("memory by component, $N$ = 8", fontsize=8.5, loc="left")
     save(fig, "fig9_memory")
 
 # ---------------------------------------------------------------- memory table (LaTeX + CSV)
@@ -487,6 +520,7 @@ def herr(k, n, p, N, r):
 
 
 PMK = {8: dict(marker="o", ms=4.5), 12: dict(marker="s", ms=4.5), 16: dict(marker="^", ms=4, mfc="none", mew=0.9)}  # p = 12 and 16 overlap
+YLO6 = min(1e-10, np.nanmin([herr(k, 32, p, N, r) for k in ("smap", "solver") for p in PS for N in (8, 16, 32) for r in RANKS]) / 3)
 fig = plt.figure(figsize=(7.2, 5.0))
 sfs = fig.subfigures(2, 1, hspace=0.04)
 for i, (k, nm) in enumerate((("smap", "S-map compression (dense solver)"), ("solver", "solver compression (S-maps at rank 1.5$p$)"))):
@@ -495,19 +529,18 @@ for i, (k, nm) in enumerate((("smap", "S-map compression (dense solver)"), ("sol
     sfs[i].subplots_adjust(top=0.82, bottom=0.18 if i else 0.08)
     for j, N in enumerate((8, 16, 32)):
         a = ax[j]
-        a.axhspan(*FLOOR, color="#eeeeee", lw=0, zorder=-5)
+        floorband(a)
         for p in PS:
             a.semilogy(RANKS, [herr(k, 32, p, N, r) for r in RANKS], "-", color=PC[p], zorder=3, **PMK[p])
             a.axhline(disc(p, 32), color=PC[p], ls=":", lw=0.9, zorder=2)
-        a.set_xticks(RANKS); a.set_ylim(1e-10, 3e-2); tidy(a)
+        a.set_xticks(RANKS); a.set_ylim(YLO6, 3e-2); tidy(a)
         a.set_title("(%s) $N$ = %d" % ("abcdef"[3 * i + j], N), fontsize=8.5, loc="left")
         if j == 0:
             a.set_ylabel(r"rel. error in $\eta$ vs. dense")
         a.set_xlabel("rank") if i == 1 else a.set_xticklabels([])
 fig.legend(handles=[Line2D([], [], color=PC[p], label="$p$ = %d" % p, **PMK[p]) for p in PS]
-           + [Line2D([], [], color=GREY, ls=":", label="discretization error of that $p$, %s leaves" % leaves(32)),
-              Line2D([], [], color="#eeeeee", lw=6, label="repeat-run spread")],
-           loc="lower center", ncol=5, bbox_to_anchor=(0.5, -0.06), columnspacing=1.2)
+           + [Line2D([], [], color=GREY, ls=":", label="discretization error of that $p$, %s leaves" % leaves(32))] + FLOORLEG,
+           loc="lower center", ncol=4 + len(FLOORLEG), bbox_to_anchor=(0.5, -0.06), columnspacing=1.2)
 save(fig, "fig6_rank")
 
 # ---------------------------------------------------------------- 7. accuracy vs cost (solver sweep)
@@ -518,7 +551,7 @@ for x in find(sweep="solver"):
 for p in PS:
     ns = [n for n in NPYS if one(sweep="solver", npy=n, p=p, N=8, kind="rb")]
     a.plot([one(sweep="solver", npy=n, p=p, N=8, kind="rb")["cost"] for n in ns], [disc(p, n) for n in ns], "-", color=PC[p], lw=0.8, zorder=0)
-a.axhspan(*FLOOR, color="#eeeeee", lw=0, zorder=-5)
+floorband(a)
 a.axhline(REF_ERR, color=GREY, lw=0.6, ls="--")
 a.text(min(x["cost"] for x in find(sweep="solver")), REF_ERR * 1.5, "reference error bound", fontsize=6.5, color=GREY, ha="left")
 TK = [t for t in (10, 30, 100, 300, 1000, 3000, 10000) if min(x["cost"] for x in rows) / 1.5 < t < max(x["cost"] for x in rows) * 1.5]
@@ -527,8 +560,7 @@ a.set_xticks(TK); a.set_xticklabels([str(t) for t in TK])
 a.set_xlabel("run time, setup + 800 steps  [s]"); a.set_ylabel(r"relative error in $\eta$ vs. reference")
 a.legend(handles=[Line2D([], [], color=PC[p], marker="o", ls="-", lw=0.8, label="$p$ = %d" % p) for p in PS]
          + [Line2D([], [], color=GREY, marker="o", ls="", label="dense"),
-            Line2D([], [], color=GREY, marker="x", ls="", label="HBS, rank\n$p/2, p, 3p/2$"),
-            Line2D([], [], color="#eeeeee", lw=6, label="repeat-run spread")],
+            Line2D([], [], color=GREY, marker="x", ls="", label="HBS, rank\n$p/2, p, 3p/2$")] + FLOORLEG,
          loc="center left", bbox_to_anchor=(1.0, 0.5))
 tidy(a); a.set_title("accuracy vs. run time", fontsize=8.5, loc="left")
 save(fig, "fig7_error_cost")
@@ -544,20 +576,21 @@ for N in (8, 32):
     for k, mk in (("smap", "o"), ("solver", "s")):
         pts = sorted((p * n, herr(k, n, p, N, 8)) for p, n in ISO)
         a.loglog(*zip(*pts), mk, color=NC[N], mfc=NC[N] if k == "smap" else "none", mew=0.9, ls="-" if k == "smap" else "--", lw=0.7)
-a.axhspan(*FLOOR, color="#eeeeee", lw=0, zorder=-5)
-a.set_xlabel("interface size $n_c$ = npan$_y\\,p$"); a.set_ylabel(r"rel. error in $\eta$, compressed vs. dense")
+floorband(a)
+a.set_xlabel("interface size"); a.set_ylabel(r"rel. error in $\eta$, compressed vs. dense")
 NCT = sorted({p * n for p, n in ISO})
 a.legend(handles=[Line2D([], [], color=NC[N], marker="o", ls="", label="$N$ = %d" % N) for N in (8, 32)]
          + [Line2D([], [], color=GREY, marker="o", ls="-", lw=0.7, label="S-maps"),
             Line2D([], [], color=GREY, marker="s", mfc="none", ls="--", lw=0.7, label="solver")], loc="upper left", ncol=2, fontsize=7)
-a.text(0.97, 3e-9, "repeat-run spread", transform=a.get_yaxis_transform(), ha="right", va="center", fontsize=6.5, color=GREY)
-a.set_ylim(1e-9, 1e-2)
+if FLOOR:
+    a.text(0.97, 3e-9, "repeat-run spread", transform=a.get_yaxis_transform(), ha="right", va="center", fontsize=6.5, color=GREY)
+a.set_ylim(1e-8, 1e-2)
 a = ax[1]
 NSB = NSOF(NPYB)
 for k, ls in (("smap", "-"), ("solver", "--")):
     for r, mk in ((8, "o"), (12, "s")):
         a.loglog(NSB, [herr(k, NPYB, PB, N, r) for N in NSB], ls, marker=mk, color=PC[PB], mfc=PC[PB] if r == 8 else "none", mew=0.9)
-a.axhspan(*FLOOR, color="#eeeeee", lw=0, zorder=-5)
+floorband(a)
 a.axhline(disc(PB, NPYB), color=PC[PB], ls=":", lw=0.9)
 a.text(NSB[-1], disc(PB, NPYB) * 2, "discretization error", fontsize=6.5, color=PC[PB], ha="right")
 a.set_xscale("log", base=2); a.set_xticks(NSB); a.set_xticklabels([str(N) for N in NSB]); a.minorticks_off()
@@ -565,7 +598,8 @@ a.set_xlabel("double slabs $N$ (= interfaces)"); a.set_ylabel(r"rel. error in $\
 a.legend(handles=[Line2D([], [], color=GREY, ls="-", label="S-maps"), Line2D([], [], color=GREY, ls="--", label="solver"),
                   Line2D([], [], color=GREY, marker="o", ls="", label="rank 8"), Line2D([], [], color=GREY, marker="s", mfc="none", ls="", label="rank 12")],
          loc="upper left", ncol=2, fontsize=7)
-a.text(0.97, 3e-9, "repeat-run spread", transform=a.get_yaxis_transform(), ha="right", va="center", fontsize=6.5, color=GREY)
+if FLOOR:
+    a.text(0.97, 3e-9, "repeat-run spread", transform=a.get_yaxis_transform(), ha="right", va="center", fontsize=6.5, color=GREY)
 a = ax[2]
 for k, mk in (("smap", "o"), ("solver", "s")):
     for p in PS:
@@ -579,10 +613,13 @@ for k, mk in (("smap", "o"), ("solver", "s")):
         if pts:
             a.semilogx(*zip(*sorted(pts)), "-" if k == "smap" else "--", marker=mk, color=PC[p], mfc=PC[p] if k == "smap" else "none", mew=0.9)
 a.axhline(1.0, color=GREY, lw=0.6)
-a.set_xlabel("interface size $n_c$"); a.set_ylabel("run time ratio  ($N$ = 8)")
-a.legend(handles=[Line2D([], [], color=PC[p], marker="o", label="$p$ = %d" % p) for p in PS]
-         + [Line2D([], [], color=GREY, ls="-", marker="o", label="S-maps, rank 8"), Line2D([], [], color=GREY, ls="--", marker="s", mfc="none", label="solver, rank 8")],
-         loc="lower left", fontsize=7)
+a.set_xlabel("interface size"); a.set_ylabel("run time ratio  ($N$ = 8)")
+_lp = a.legend(handles=[Line2D([], [], color=PC[p], marker="o", label="$p$ = %d" % p) for p in PS], loc="lower left", fontsize=7)
+a.add_artist(_lp)
+a.legend(handles=[Line2D([], [], color=GREY, ls="-", marker="o", label="S-maps, rank 8"), Line2D([], [], color=GREY, ls="--", marker="s", mfc="none", label="solver, rank 8")],
+         loc="upper right", fontsize=7)
+_r8 = [l.get_ydata() for l in a.get_lines() if len(l.get_ydata()) > 1]
+a.set_ylim(min(0.82, min(min(y) for y in _r8) - 0.12), max(1.35, max(max(y) for y in _r8) + 0.07))
 for a in (ax[0], ax[2]):
     a.set_xticks(NCT); a.set_xticklabels([str(t) for t in NCT], rotation=45, fontsize=6.5)
     a.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())

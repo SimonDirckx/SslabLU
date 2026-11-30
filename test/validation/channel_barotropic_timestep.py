@@ -210,6 +210,39 @@
 #   SSLABLU_SPONGE_W   wall band width [y/L] (sponge; emulated v* taper) (default 0.1)
 #   SSLABLU_SPONGE_RATE  Rayleigh rate in the band [1/s]; 0 = off   (default 0)
 #   SSLABLU_WALL_RELAX under-relaxation of the emulated wall copy   (default 1)
+#
+# GMRES PROBE (SSLABLU_GMRES_PROBE=1; direct vs iterative, manuscript Sec. 7.2).
+# The run still advances with the direct solver; every SSLABLU_GMRES_EVERY-th
+# step, the SAME interface system (I + S) u = rhstot is also solved by GMRES,
+# so every variant sees the same right-hand sides and its error against the
+# direct solution comes for free. Variants, each from a cold (x0 = 0) and a
+# warm (x0 = previous step's direct solution) start:
+#   none     unpreconditioned GMRES, as in the earlier overlapping-slab work
+#   pc<r>    right-preconditioned by HBS red-black at rank r: S-maps compressed
+#            at RK = r, pivots / fill-in at RB_RK = r (a second, compressed
+#            assembly + factorization next to the dense one; the Sec. 6
+#            construction, here in 2D). GMRES iterates on the exact operator, so
+#            the compression error costs iterations, not accuracy.
+# Every variant is run as GMRES on A M for the correction from x0 (M = I for
+# none): the recorded history is the TRUE residual |b - A x_k| / |b| in all
+# cases. (scipy's own M is a left preconditioner, and its callback then
+# reports |M r| / |b|, not comparable across variants.) Unrestarted, capped.
+# The operator A that GMRES iterates on (SSLABLU_GMRES_OP):
+#   mf    matrix-free: one skeleton solve per slab per matvec, from the kept
+#         SlabSolve factors (no S-maps needed; the earlier work's approach)
+#   smap  the assembled dense S blocks (same operator to round-off; checked
+#         at setup) -- much cheaper per matvec, so iteration counts over a
+#         large sweep come faster; mf cost per step is then modelled as
+#         iterations x the measured mf matvec time, both recorded.
+# Knobs: SSLABLU_GMRES_OP mf|smap (default mf), SSLABLU_GMRES_TOL (default
+# 1e-12; iteration counts are read off the history at 1e-6, 1e-8, 1e-10,
+# 1e-12), SSLABLU_GMRES_MAXIT (default 1500, the Krylov dimension cap),
+# SSLABLU_GMRES_EVERY (default 1), SSLABLU_GMRES_PC_RKS (comma list of
+# preconditioner ranks, each < 2p; default none). Needs SSLABLU_SOLVER=rb with
+# dense S-maps (SSLABLU_RK=0). Outputs channel_timestep_gmres.csv (one row per
+# probed step, variant and start) and channel_timestep_gmres_setup.json (matvec
+# / preconditioner timings, setup costs, operator and preconditioner checks),
+# and a _gmres token on the output directory.
 # =============================================================================
 
 import gc
@@ -223,6 +256,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.sparse.linalg import LinearOperator, gmres
 
 torch.set_default_dtype(torch.double)
 
@@ -1134,6 +1168,8 @@ class ChannelModel:
         self.diff_op = make_pdo(self.ell2, conservative)
         self.connectivity = connectivity
         self.N = len(dSlabs)
+        self.gm = None            # GMRES probe state (build_gmres_probe)
+        self.uhat_prev = None     # last direct interface solution (warm starts)
 
         zero_bc = lambda p: np.zeros(p.shape[0])
 
@@ -1171,6 +1207,8 @@ class ChannelModel:
                      for b in blocks] for blocks in S_list]
             self.rb = RedBlackSolver(self.nc, cyclic=True)
             self.rb.factorize(S_rb, [I_nc] * self.N)
+            # the GMRES probe's smap operator (and nothing else) uses them
+            self.S_dense = S_rb if GMRES_PROBE else None
         elif SOLVER == "rbhbs":
             # HBS arithmetic throughout: the S-blocks stay compressed (rank
             # RK) and every Schur complement / fill-in block is compressed at
@@ -1189,8 +1227,11 @@ class ChannelModel:
             with redirect_stdout(io.StringIO()):   # torch variant prints per level
                 self.rbhbs.factorize(S_list)       # T=None: identity-diagonal fast paths
         else:
+            # cyclic block-Thomas + low-rank SMW corner correction; the two
+            # stages are timed separately (Thomas factor / SMW build)
+            self.fac_split = {}
             self.T, self.smw = omsdirectsolve.build_block_cyclic_tridiagonal_solver(
-                self.OMS, S_list, rhs0, self.Ntot, self.nc)
+                self.OMS, S_list, rhs0, self.Ntot, self.nc, timings=self.fac_split)
         _fac_phase.__exit__(None, None, None)
         self.t_fac = time.perf_counter() - tic
 
@@ -1200,6 +1241,7 @@ class ChannelModel:
         #            densified: the solver's own compression error at rank
         #            RB_RK (the S-map compression at rank RK is common to both)
         self.solver_check, self.solver_check_label = np.nan, ""
+        self.bench, self.t_fac_rbref, x_ref = None, np.nan, None
         r = np.random.default_rng(0).standard_normal(self.Ntot)
         if MEMSTATS:
             # skipped: the dense reference factorization would dominate the
@@ -1216,7 +1258,34 @@ class ChannelModel:
             x_ref = np.asarray(ref_.solve(r)).ravel()
             self.solver_check_label = ("HBS red-black (rank %d) vs dense red-black"
                                        % RB_RK)
-        if SOLVER in ("rb", "rbhbs") and not MEMSTATS:
+        elif SOLVER == "thomas" and N >= 2 and not (N & (N - 1)):
+            # dense cyclic red-black on the same S-blocks: the correctness
+            # check AND a paired timing, same process and machine state as the
+            # Thomas factorization above (Thomas vs red-black, manuscript
+            # Sec. 4.6-4.7). Not part of t_fac.
+            S_rb = [[b if isinstance(b, np.ndarray) else np.asarray(b @ I_nc)
+                     for b in blocks] for blocks in S_list]
+            tic_ = time.perf_counter()
+            ref_ = RedBlackSolver(self.nc, cyclic=True)
+            ref_.factorize(S_rb, [I_nc] * self.N)
+            self.t_fac_rbref = time.perf_counter() - tic_
+
+            def _rb_solve(v):
+                with redirect_stdout(io.StringIO()):
+                    return np.asarray(ref_.solve(v)).ravel()
+            x_ref = _rb_solve(r)
+            self.solver_check_label = "Thomas + SMW vs red-black"
+            # median of 5 solves each (after a warm-up): full Thomas + SMW,
+            # its two parts, and the red-black reference
+            y_ = omsdirectsolve.block_tridiagonal_solve(self.OMS, self.T, r)
+            self.bench = dict(
+                thomas_smw=self._timed(self.solve, r),
+                thomas_sweep=self._timed(
+                    lambda v: omsdirectsolve.block_tridiagonal_solve(self.OMS, self.T, v), r),
+                smw_apply=self._timed(lambda v: v - self.smw @ v, y_),
+                rb=self._timed(_rb_solve, r))
+            del ref_, S_rb
+        if x_ref is not None:
             self.solver_check = (np.linalg.norm(self.solve(r) - x_ref)
                                  / np.linalg.norm(x_ref))
 
@@ -1393,6 +1462,162 @@ class ChannelModel:
         return omsdirectsolve.block_cyclic_tridiagonal_solve(
             self.OMS, self.T, self.smw, rhs)
 
+    # ---- GMRES probe (see GMRES PROBE in the header) ------------------------
+    @staticmethod
+    def _clock():
+        """Wall clock that includes queued GPU work."""
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            torch.cuda.synchronize()
+        return time.perf_counter()
+
+    def _timed(self, f, v, reps=5):
+        """Median wall time of f(v) over reps calls, after one warm-up call."""
+        f(v)
+        ts = []
+        for _ in range(reps):
+            tic = self._clock()
+            f(v)
+            ts.append(self._clock() - tic)
+        return float(np.median(ts))
+
+    def mf_operator(self):
+        """I + S applied matrix-free: one skeleton solve per slab per matvec,
+        S_i [u_l; u_r] = (A_ii^{-1} A_ib[:, Il+Ir] [u_l; u_r])[Ic] (the oms sign,
+        Stot = I + S), from the SlabSolve factors body_rhs / reconstruct use."""
+        nc, sl, conn = self.nc, self.sl, self.connectivity
+
+        def matvec(u):
+            u = np.asarray(u).ravel()
+            y = u.copy()
+            for i, s in enumerate(sl):
+                kl, kr = conn[i]
+                ulr = np.concatenate((u[kl * nc:(kl + 1) * nc], u[kr * nc:(kr + 1) * nc]))
+                y[i * nc:(i + 1) * nc] += \
+                    np.asarray(s.sv.solver_ii @ (s.Aib_lr @ ulr)).ravel()[s.Ic]
+            return y
+        return LinearOperator((self.Ntot, self.Ntot), matvec=matvec, dtype=np.float64)
+
+    def smap_operator(self):
+        """I + S from the assembled dense S blocks (the ones the rb solver
+        factored), in the oms source/target dof layout."""
+        tgt = [oms._as_index(b) for b in self.OMS.glob_target_dofs]
+        src = [[oms._as_index(b) for b in row] for row in self.OMS.glob_source_dofs]
+        blocks = self.S_dense
+
+        def matvec(u):
+            u = np.asarray(u).ravel()
+            y = u.copy()
+            for i, ti in enumerate(tgt):
+                for blk, sj in zip(blocks[i], src[i]):
+                    y[ti] += blk @ u[sj]
+            return y
+        return LinearOperator((self.Ntot, self.Ntot), matvec=matvec, dtype=np.float64)
+
+    def build_hbs_preconditioner(self, rk, dSlabs, opts):
+        """HBS red-black at rank rk (S-maps compressed at RK = rk, pivots and
+        fill-in at RB_RK = rk): a second, compressed assembly of the same
+        operator, factored as SSLABLU_SOLVER=rbhbs would. Returns (apply,
+        t_asm, t_fac); apply(r) ~ (I + S)^{-1} r."""
+        zero_bc = lambda p: np.zeros(p.shape[0])
+        tic = self._clock()
+        OMSr = oms.oms(dSlabs, self.diff_op, gb, opts, self.connectivity, offload=False)
+        with redirect_stdout(io.StringIO()):
+            OMSr.construct_Stot_helper(
+                zero_bc, mA.rkHMatAssembler(leaf_size, rk, hbs_backend='HBStorch'), dbg=0)
+        S_list = OMSr.hbs_blocks
+        t_asm = self._clock() - tic
+        if [list(d) for d in OMSr.glob_target_dofs] != [list(d) for d in self.OMS.glob_target_dofs]:
+            raise RuntimeError("preconditioner assembly has a different interface dof layout")
+        tree0 = S_list[0][0].tree
+        if not all(np.array_equal(b.tree.perm_leaf, tree0.perm_leaf)
+                   and b.tree.nleaves == tree0.nleaves
+                   for blocks in S_list for b in blocks):
+            raise RuntimeError("HBS cluster trees differ between interfaces")
+        tic = self._clock()
+        rb = omsdirectsolveHBS.RedBlackSolverHBS(
+            self.nc, rk, tree0, S_list[0][0].quad, cyclic=True, seed=RNG_SEED,
+            **({"device": "cuda"} if GPU else {}))
+        with redirect_stdout(io.StringIO()):
+            rb.factorize(S_list)
+        t_fac = self._clock() - tic
+        del OMSr
+
+        def apply(r):
+            with redirect_stdout(io.StringIO()):
+                x = rb.solve(np.ascontiguousarray(r))
+            return (x.detach().cpu().numpy() if torch.is_tensor(x) else np.asarray(x)).ravel()
+        return apply, t_asm, t_fac
+
+    def build_gmres_probe(self, dSlabs, opts):
+        """Operators, preconditioners and their timings for gmres_probe()."""
+        rng = np.random.default_rng(7)
+        v = rng.standard_normal(self.Ntot)
+        A_mf, A_sm = self.mf_operator(), self.smap_operator()
+        y_mf, y_sm = A_mf @ v, A_sm @ v
+        op_check = float(np.linalg.norm(y_mf - y_sm) / np.linalg.norm(y_sm))
+        if op_check > 1e-10:
+            raise RuntimeError("matrix-free and assembled I + S differ by %.3E: "
+                               "ordering or sign mismatch" % op_check)
+        info = {"op": GMRES_OP, "op_check": op_check,
+                "t_mv_mf": self._timed(lambda x: A_mf @ x, v),
+                "t_mv_smap": self._timed(lambda x: A_sm @ x, v),
+                "t_direct": self._timed(self.solve, v),
+                "t_asm": self.t_asm, "t_fac": self.t_fac, "t_keep": self.t_keep,
+                "pc": {}}
+        x_dir = self.solve(v)
+        pcs = {0: None}
+        for rk in GMRES_PC_RKS:
+            apply, t_asm, t_fac = self.build_hbs_preconditioner(rk, dSlabs, opts)
+            x_pc = apply(v)
+            info["pc"][rk] = {
+                "t_asm": t_asm, "t_fac": t_fac, "t_apply": self._timed(apply, v),
+                # relative error of the preconditioner as a solver, and the
+                # size of the preconditioned residual operator on v
+                "solve_err": float(np.linalg.norm(x_pc - x_dir) / np.linalg.norm(x_dir)),
+                "resid_op": float(np.linalg.norm(v - A_sm @ x_pc) / np.linalg.norm(v)),
+            }
+            pcs[rk] = apply
+            gc.collect()
+        self.gm = {"A": A_mf if GMRES_OP == "mf" else A_sm, "pcs": pcs,
+                   "info": info, "log": []}
+        return info
+
+    def gmres_probe(self, n, rhs, uhat):
+        """Solve (I + S) x = rhs by GMRES for every variant (pc rank, 0 = none)
+        and start (cold x0 = 0, warm x0 = previous direct solution), as GMRES
+        on A M for the correction from x0: x = x0 + M y, A M y = b - A x0. The
+        callback residual of that run, times |b - A x0| / |b|, is the true
+        relative residual |b - A x_k| / |b| of every variant."""
+        A, bn = self.gm["A"], np.linalg.norm(rhs)
+        starts = [("cold", None)] + ([("warm", self.uhat_prev)]
+                                      if self.uhat_prev is not None else [])
+        for rk, M in self.gm["pcs"].items():
+            AM = A if M is None else LinearOperator(
+                A.shape, matvec=lambda y, M=M: A @ M(y), dtype=np.float64)
+            for start, x0 in starts:
+                tic = self._clock()
+                r0 = rhs.copy() if x0 is None else rhs - A @ x0
+                r0n = np.linalg.norm(r0)
+                hist = []
+                if r0n <= GMRES_TOL * bn:
+                    y, ginfo = np.zeros_like(rhs), 0
+                else:
+                    y, ginfo = gmres(AM, r0, rtol=0.0, atol=GMRES_TOL * bn,
+                                     restart=GMRES_MAXIT, maxiter=1,
+                                     callback=hist.append, callback_type='pr_norm')
+                x = (np.zeros_like(rhs) if x0 is None else x0) + (y if M is None else M(y))
+                t = self._clock() - tic
+                res = np.asarray(hist) * (r0n / bn)        # true |b - A x_k| / |b|
+                # 0 = x0 already meets tol; -1 = not reached within the cap
+                its = [0 if r0n <= tol * bn else
+                       (int(np.argmax(res <= tol)) + 1 if np.any(res <= tol) else -1)
+                       for tol in GMRES_LADDER]
+                self.gm["log"].append(
+                    [n, rk, 0 if start == "cold" else 1] + its +
+                    [len(hist), ginfo, r0n / bn,
+                     float(np.linalg.norm(rhs - A @ x) / bn),
+                     float(np.linalg.norm(x - uhat) / np.linalg.norm(uhat)), t])
+
     def wall_eta(self, pts, t):
         """Dirichlet SSH on the y-walls. In the FORCED scenario the walls are
         held at the steric target eta_s(y_wall) (so the interior tilt has
@@ -1566,6 +1791,13 @@ class ChannelModel:
         tic = time.perf_counter()
         uhat = self.solve(rhstot)
         t_slv = time.perf_counter() - tic
+
+        # ---- GMRES probe on the same system (not part of the step timings) -
+        if self.gm is not None:
+            n_step = int(round(tnew / dt))
+            if n_step % GMRES_EVERY == 0:
+                self.gmres_probe(n_step, rhstot, uhat)
+            self.uhat_prev = uhat.copy()
 
         # ---- reconstruction + velocity update -----------------------------
         tic = time.perf_counter()
@@ -1775,11 +2007,32 @@ if SOLVER == "rbhbs" and RK <= 0:
                      "SSLABLU_RK > 0 (dense numpy S-blocks are not accepted)")
 if SOLVER == "rbhbs" and RB_RK <= 0:
     raise ValueError("SSLABLU_RB_RK must be positive, got %d" % RB_RK)
+# GMRES probe (see GMRES PROBE in the header)
+GMRES_PROBE = os.environ.get("SSLABLU_GMRES_PROBE", "0") != "0"
+GMRES_OP    = os.environ.get("SSLABLU_GMRES_OP", "mf").lower()       # mf | smap
+GMRES_TOL   = float(os.environ.get("SSLABLU_GMRES_TOL", "1e-12"))
+GMRES_MAXIT = int(os.environ.get("SSLABLU_GMRES_MAXIT", "1500"))
+GMRES_EVERY = int(os.environ.get("SSLABLU_GMRES_EVERY", "1"))
+GMRES_PC_RKS = [int(v) for v in os.environ.get("SSLABLU_GMRES_PC_RKS", "").split(",") if v.strip()]
+GMRES_LADDER = [1e-6, 1e-8, 1e-10, 1e-12]       # tolerances the counts are read at
+if GMRES_PROBE:
+    if GMRES_OP not in ("mf", "smap"):
+        raise ValueError("SSLABLU_GMRES_OP must be 'mf' or 'smap', got %r" % GMRES_OP)
+    if SOLVER != "rb" or RK != 0:
+        # the probe's reference solution and its smap operator are the dense
+        # red-black factors and dense S-blocks
+        raise ValueError("SSLABLU_GMRES_PROBE=1 needs SSLABLU_SOLVER=rb and SSLABLU_RK=0")
+    if GMRES_EVERY < 1 or GMRES_MAXIT < 1:
+        raise ValueError("SSLABLU_GMRES_EVERY and SSLABLU_GMRES_MAXIT must be >= 1")
+    for _r in GMRES_PC_RKS:
+        if not 0 < _r < 2 * p:
+            raise ValueError("SSLABLU_GMRES_PC_RKS: rank %d not in (0, 2p) = (0, %d), "
+                             "the HBS leaf size" % (_r, 2 * p))
 # seed the randomized sketches: rkHMatAssembler draws from the global numpy
 # RNG, RedBlackSolverHBS takes RNG_SEED explicitly
 np.random.seed(RNG_SEED)
 torch.manual_seed(RNG_SEED)
-if SOLVER == "rbhbs":
+if SOLVER == "rbhbs" or (GMRES_PROBE and GMRES_PC_RKS):
     # imported only when selected (it pulls in jax); a docstring in it holds an
     # invalid escape sequence, which warns whenever the module is recompiled
     with warnings.catch_warnings():
@@ -1838,7 +2091,7 @@ if FLUXBUDGET and TIMESTEPPER != "be":
 # overwrite each other
 SOLVER_TOKEN = {"rb": "_rb", "rbhbs": "_rbhbs_rbrk%d" % RB_RK, "thomas": ""}[SOLVER]
 SOLVER_NAME  = {"rb": "red-black", "rbhbs": "HBS red-black", "thomas": "Thomas"}[SOLVER]
-graph_directory = "run_sslablu_%s_p%d_N%d_pan%dx%d%s%s_dt%gs_nsteps%d%s%s%s%s%s%s" % (
+graph_directory = "run_sslablu_%s_p%d_N%d_pan%dx%d%s%s_dt%gs_nsteps%d%s%s%s%s%s%s%s" % (
     "fluxbudget" if FLUXBUDGET else "channel",
     p, N, npan_x, npan_y, ("_rk%d" % RK) if RK > 0 else "", SOLVER_TOKEN,
     dt, NSTEPS, "_neumann" if WALLS == "neumann" else "",
@@ -1846,7 +2099,8 @@ graph_directory = "run_sslablu_%s_p%d_N%d_pan%dx%d%s%s_dt%gs_nsteps%d%s%s%s%s%s%
     "" if TIMESTEPPER == "be" else "_" + TIMESTEPPER,
     ("_ramp%gh" % WIND_RAMP_H) if (FORCED and WIND_RAMP_H > 0.0) else "",
     ("_rng%d" % RNG_SEED) if (RNG_SEED != 0 and RK > 0) else "",
-    "_vtx" if VERTEX_ETA else "")
+    "_vtx" if VERTEX_ETA else "",
+    ("_gmres" + GMRES_OP) if GMRES_PROBE else "")
 SSH_OUT = SSH_OUT or os.path.join(graph_directory, "channel_timestep_ssh.npz")
 
 
@@ -1882,7 +2136,7 @@ print("interface solver         = ", {
       "rb":     "cyclic red-black (dense)",
       "rbhbs":  "cyclic red-black, HBS rk = %d  (SSLABLU_RB_RK)%s"
                 % (RB_RK, ", torch on GPU" if GPU else ""),
-      "thomas": "cyclic block-Thomas + SMW (dense)"}[SOLVER])
+      "thomas": "cyclic block-Thomas (dense) + low-rank SMW"}[SOLVER])
 if RK > 0:
     print("random-sketch seed       = ", RNG_SEED)
 print("slab leaf ops            = ",
@@ -1931,15 +2185,34 @@ modC = ChannelModel(dt, True, make_assembler(), dSlabs, connectivity, H, opts,
                     label="divergence form")
 print("[divergence form]     assemble/factor/keep-slabs = "
       "%.2f / %.2f / %.2f s" % (modC.t_asm, modC.t_fac, modC.t_keep))
-if SOLVER in ("rb", "rbhbs"):
+if modC.solver_check_label:
     print("[divergence form]     %s, one random-rhs solve: rel. diff = %.3E"
           % (modC.solver_check_label, modC.solver_check))
+if SOLVER == "thomas":
+    print("[divergence form]     thomas factor / smw build = %.3f / %.3f s"
+          % (modC.fac_split["thomas_factor"], modC.fac_split["smw_build"]))
+if modC.bench is not None:
+    print("[divergence form]     paired rb factor = %.3f s (same S-blocks, this process)"
+          % modC.t_fac_rbref)
+    print("[divergence form]     paired solve medians: thomas+smw / thomas sweep / smw apply"
+          " / rb = %.3E / %.3E / %.3E / %.3E s"
+          % tuple(modC.bench[k] for k in ("thomas_smw", "thomas_sweep", "smw_apply", "rb")))
 if FASTLEAF:
     print("[divergence form]     cached leaf path vs hpsalt, random data: rel. diff = %.3E"
           "  (cache %.2f GB)" % (modC.leaf_check, modC.cache_bytes / 1e9))
 if TIMESTEPPER == "bdf2":
     print("[divergence form]     bdf2 start-up (backward-Euler operator + first step) = %.2f s"
           % modC.t_start)
+if GMRES_PROBE:
+    _gi = modC.build_gmres_probe(dSlabs, opts)
+    print("[GMRES probe]         operator %s; matrix-free vs assembled I + S: rel. diff = %.3E"
+          % (GMRES_OP, _gi["op_check"]))
+    print("[GMRES probe]         matvec mf / smap = %.3E / %.3E s, direct solve = %.3E s"
+          % (_gi["t_mv_mf"], _gi["t_mv_smap"], _gi["t_direct"]))
+    for _r, _d in _gi["pc"].items():
+        print("[GMRES probe]         pc rank %2d: assemble/factor = %.2f / %.2f s, apply = %.3E s,"
+              " solve err = %.2E, |v - A M v|/|v| = %.2E"
+              % (_r, _d["t_asm"], _d["t_fac"], _d["t_apply"], _d["solve_err"], _d["resid_op"]))
 modN = None
 if CMP_FORM:
     modN = ChannelModel(dt, False, make_assembler(), dSlabs, connectivity, H,
@@ -2110,6 +2383,54 @@ with open(csv_name, 'w') as f:
             "energy,max_eta,t_rhs,t_solve,t_recon\n")
     np.savetxt(f, rows, fmt='%.16e', delimiter=',')
 print("Wrote %s  (%d rows)" % (csv_name, rows.shape[0]))
+
+if GMRES_PROBE:
+    import json
+    glog = np.array(modC.gm["log"], dtype=float)
+    gcols = (["step", "pc_rank", "warm"] + ["its_%g" % t for t in GMRES_LADDER] +
+             ["its_total", "info", "res0", "res_final", "err_vs_direct", "t_gmres"])
+    gname = outpath("channel_timestep_gmres.csv")
+    with open(gname, 'w') as f:
+        f.write(",".join(gcols) + "\n")
+        np.savetxt(f, glog, fmt='%.16e', delimiter=',')
+    gi = dict(modC.gm["info"])
+    gi["pc"] = {str(k): v for k, v in gi["pc"].items()}
+    gi.update(N=N, p=p, npan_x=npan_x, npan_y=npan_y, nc=modC.nc, Ntot=modC.Ntot,
+              dt=dt, gamma=modC.gam, timestepper=TIMESTEPPER, ell=ell, w=1.0 / N,
+              ell_over_w=ell * N, nsteps=NSTEPS, every=GMRES_EVERY, tol=GMRES_TOL,
+              maxit=GMRES_MAXIT, ladder=GMRES_LADDER, gpu=GPU,
+              t_rhs=float(np.mean(hist["t_rhs"])), t_slv=float(np.mean(hist["t_slv"])),
+              t_rec=float(np.mean(hist["t_rec"])))
+    with open(outpath("channel_timestep_gmres_setup.json"), "w") as fh:
+        json.dump(gi, fh, indent=1)
+    print("Wrote %s  (%d rows) and channel_timestep_gmres_setup.json" % (gname, glog.shape[0]))
+
+    # summary: median over probed steps after the first (start from rest is atypical)
+    k10 = gcols.index("its_1e-10")
+    later = glog[glog[:, 0] > glog[:, 0].min()] if len(np.unique(glog[:, 0])) > 1 else glog
+    leaf = gi["t_rhs"] + gi["t_rec"]
+    print("")
+    print("=============SUMMARY (GMRES probe, %s operator)=============" % GMRES_OP)
+    print("ell / w                  = ", '%8.3f   (ell = %.1f km, w = %.1f km)'
+          % (ell * N, ell * LCHAN / 1e3, LCHAN / N / 1e3))
+    print("per step: local work     = ", '%8.3E s   direct interface solve = %.3E s'
+          % (leaf, gi["t_slv"]))
+    print("matvec mf / smap         = ", '%8.3E / %.3E s' % (gi["t_mv_mf"], gi["t_mv_smap"]))
+    print("direct setup (asm + fac) = ", '%8.3f s  = %.0f matrix-free matvecs'
+          % (gi["t_asm"] + gi["t_fac"], (gi["t_asm"] + gi["t_fac"]) / gi["t_mv_mf"]))
+    print("variant  start   its@1e-10 (median, min-max)   err vs direct (max)   t_gmres (median)")
+    for rk in [0] + GMRES_PC_RKS:
+        for wm, wlab in ((0, "cold"), (1, "warm")):
+            sel = later[(later[:, 1] == rk) & (later[:, 2] == wm)]
+            if not len(sel):
+                continue
+            it = sel[:, k10]
+            print("%-7s  %-5s   %6.1f  (%d-%d)%s            %9.2E          %9.3E s"
+                  % ("none" if rk == 0 else "pc%d" % rk, wlab, np.median(it), it.min(), it.max(),
+                     "  NOT CONVERGED x%d" % np.sum(it < 0) if np.any(it < 0) else "",
+                     sel[:, gcols.index("err_vs_direct")].max(),
+                     np.median(sel[:, gcols.index("t_gmres")])))
+    print("===================================================")
 
 if FLUXBUDGET:
     budget = np.array(budget)

@@ -99,7 +99,7 @@ def block_tridiagonal_solve(OMS, T, rhs):
     return x
 
 
-def build_block_cyclic_tridiagonal_solver(OMS, S_rk_list, rhs_list, Ntot, nc):
+def build_block_cyclic_tridiagonal_solver(OMS, S_rk_list, rhs_list, Ntot, nc, timings=None):
     """
     
     [ B0 ] [ C0 ] [ 0  ] [ E  ]
@@ -112,6 +112,10 @@ def build_block_cyclic_tridiagonal_solver(OMS, S_rk_list, rhs_list, Ntot, nc):
     This is based off of the Thomas algorithm, and used as a comparison point for red-black and nested dissection solvers.
 
     TODO: check if periodic or not, will determine if solver is strictly block-tridiagonal or SMW is needed
+
+    The SMW correction is returned as an SMWCorrection (low-rank: Z and an LU of
+    the 2m x 2m capacitance matrix), not as the dense Ntot x Ntot matrix W.
+    timings: optional dict, filled with "thomas_factor" and "smw_build" [s].
     """
 
     #
@@ -133,16 +137,55 @@ def build_block_cyclic_tridiagonal_solver(OMS, S_rk_list, rhs_list, Ntot, nc):
     V[(n-1)*m:n*m, 0:m]   = I
     V[0:m,         m:2*m] = I
 
+    tic = time.perf_counter()
     A, B, C = build_block_tridiagonal_solver(S_rk_list)
+    t_thomas = time.perf_counter() - tic
 
     #
     # Now that we have the components of the tridiagonal solver and U,V, we can apply the SMW formula
     #
+    tic = time.perf_counter()
     Z = block_tridiagonal_solve(OMS, (A, B, C), U)
+    smw_block = SMWCorrection(Z, V, m, n)
+    t_smw = time.perf_counter() - tic
 
-    smw_block = Z @ np.linalg.solve(np.eye(2*m, dtype=E.dtype) + V.T @ Z, V.T)
+    if timings is not None:
+        timings["thomas_factor"] = t_thomas
+        timings["smw_build"]     = t_smw
 
     return (A, B, C), smw_block
+
+
+class SMWCorrection:
+    """
+    Low-rank Woodbury correction W = Z (I + V^T Z)^{-1} V^T for the cyclic
+    block-Thomas solve, x = y - W y with y = That^{-1} d.
+
+    Holds Z = That^{-1} U (Ntot x 2m) and an LU of the 2m x 2m capacitance
+    matrix, never the Ntot x Ntot product W (which is N^2 m^2 doubles: 34 GB
+    at N = 64, m = 1024). V is two identity blocks, so V^T y = [y_{n-1}; y_0]
+    is a slice and applying W costs O(Ntot m) per right-hand side, the same
+    order as one Thomas sweep.
+
+    `smw_block @ y` keeps working for existing callers; `dense()` forms W
+    explicitly (small problems / debugging only).
+    """
+
+    def __init__(self, Z, V, m, n):
+        self.Z, self.m, self.n = Z, m, n
+        self.cap = lu_factor(np.eye(2*m, dtype=Z.dtype) + V.T @ Z)
+        self.shape = (Z.shape[0], Z.shape[0])
+
+    def VT(self, y):
+        m, n = self.m, self.n
+        return np.concatenate([y[(n-1)*m:n*m], y[0:m]], axis=0)
+
+    def __matmul__(self, y):
+        return self.Z @ lu_solve(self.cap, self.VT(y))
+
+    def dense(self):
+        Ntot = self.shape[0]
+        return self @ np.eye(Ntot, dtype=self.Z.dtype)
 
 def block_cyclic_tridiagonal_solve(OMS, T, smw_block, d):
     """
