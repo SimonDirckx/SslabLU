@@ -4,7 +4,7 @@ solver (rbhbs, S-maps at RK = 1.5p) | both (rbhbs with RK = RB_RK)."""
 import os
 import pickle
 import numpy as np
-from eda_common import OUT
+from eda_common import MS_OUT as OUT
 
 ROWS_PKL = os.path.join(OUT, "manuscript_rows.pkl")
 if not os.path.exists(ROWS_PKL):

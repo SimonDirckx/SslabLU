@@ -1,11 +1,15 @@
 """Load the two channel sweeps used by the manuscript figures into one table
-(pickled to SSLABLU_EDA_OUT/manuscript_rows.pkl). Run from anywhere:
+(pickled to SSLABLU_EDA_OUT/manuscript_rows.pkl, default channel_sweep_eda_out/merged_novtx/). Run from anywhere:
   python test/validation/channel_sweep_eda/manuscript_load.py
   python test/validation/channel_sweep_eda/manuscript_figs.py
 
-Run directories and sweep stdout files, relative to the repo root (defaults:
-the cached-leaf-path sweeps, SSLABLU_FASTLEAF=1, under central_ridge_runs/ if
-they are there, else at the root):
+Run directories and sweep stdout files, relative to the repo root. Defaults:
+the post-merge, vertex-fix-off sweeps (central_ridge_runs/run_compress_novtx.sh)
+solver_merged_novtx and rankiso_merged_novtx, under central_ridge_runs/ if they
+are there, else at the root, with wall times from the tables that
+central_ridge_runs/manuscript_walls_novtx/build_walls.py rebuilds (resumed runs
+show 0 s in the sweeps' own SUMMARY tables). Output goes to SSLABLU_EDA_OUT,
+default channel_sweep_eda_out/merged_novtx/.
   SSLABLU_MS_SOLVER       solver-preset run directory
   SSLABLU_MS_RANKISO      rankiso-preset run directory
   SSLABLU_MS_SOLVER_OUT   that sweep's tee'd stdout files (SUMMARY wall times):
@@ -17,7 +21,8 @@ Every run directory needs a wall time from one of its preset's files.
 """
 import glob, os, re, pickle
 import numpy as np
-from eda_common import REPO, OUT
+from eda_common import REPO, MS_OUT as OUT
+os.makedirs(OUT, exist_ok=True)
 
 os.chdir(REPO)
 def _default_root(name):
@@ -25,11 +30,11 @@ def _default_root(name):
     return os.path.join("central_ridge_runs", name) if os.path.isdir(os.path.join("central_ridge_runs", name)) else name
 
 
-ROOTS = {"solver": os.environ.get("SSLABLU_MS_SOLVER", _default_root("central_ridge_solver_gpu_runs_fastleaf")),
-         "rankiso": os.environ.get("SSLABLU_MS_RANKISO", _default_root("central_ridge_rankiso_gpu_runs_fastleaf"))}
+ROOTS = {"solver": os.environ.get("SSLABLU_MS_SOLVER", _default_root("solver_merged_novtx")),
+         "rankiso": os.environ.get("SSLABLU_MS_RANKISO", _default_root("rankiso_merged_novtx"))}
 OUTS = {k: sorted({f for pat in os.environ.get(v, d).split(",") if pat for f in glob.glob(pat.strip())})
-        for k, v, d in (("solver", "SSLABLU_MS_SOLVER_OUT", "solver_sweep_fastleaf*.out"),
-                        ("rankiso", "SSLABLU_MS_RANKISO_OUT", "rankiso_sweep_fastleaf*.out"))}
+        for k, v, d in (("solver", "SSLABLU_MS_SOLVER_OUT", "central_ridge_runs/manuscript_walls_novtx/solver_walls.out"),
+                        ("rankiso", "SSLABLU_MS_RANKISO_OUT", "central_ridge_runs/manuscript_walls_novtx/rankiso_walls.out"))}
 for _p in ROOTS.values():
     if not os.path.isdir(_p):
         raise SystemExit("%s not found (see the SSLABLU_MS_* variables)" % _p)

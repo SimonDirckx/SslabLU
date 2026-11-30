@@ -8,7 +8,7 @@ Sec. 7.2), from the GMRES-probe sweeps of channel_ridgectr_sweep.py:
 
 Every probe solves the SAME interface system the direct solver solved that
 step, so iteration counts and errors are on identical right-hand sides. Writes
-into SSLABLU_EDA_OUT/manuscript_figs/:
+into SSLABLU_EDA_OUT/manuscript_figs/ (default channel_sweep_eda_out/merged_novtx/):
 
   fig10_direct_vs_iterative.pdf/.png
     (a) GMRES iterations to |b - A x|/|b| <= 1e-10 (cold start, median over the
@@ -36,7 +36,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from eda_common import REPO, OUT
+from eda_common import REPO, MS_OUT as OUT
 
 ROOT_IT = os.environ.get("SSLABLU_MS_GMRES", os.path.join(REPO, "central_ridge_gmres_gpu_runs"))
 ROOT_COST = os.environ.get("SSLABLU_MS_GMRESCOST", os.path.join(REPO, "central_ridge_gmrescost_gpu_runs"))

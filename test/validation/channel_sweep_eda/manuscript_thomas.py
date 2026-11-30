@@ -2,7 +2,7 @@
 "Cost", closing Sec. 4.6-4.7 on a real cyclic system). Pairs every finished
 thomas run (central_ridge_runs/run_thomas_novtx.sh) with the dense rb run of the
 same (p, N, npan_x, npan_y) from the fig 4/5 reruns, and writes into
-SSLABLU_EDA_OUT/manuscript_figs/:
+SSLABLU_EDA_OUT/manuscript_figs/ (default channel_sweep_eda_out/merged_novtx/):
 
   tab_thomas_rb.csv   every pair: factor time (Thomas split into block-Thomas
                       factor + SMW build), mean per-step interface solve, the
@@ -26,7 +26,7 @@ import os
 import re
 import glob
 import numpy as np
-from eda_common import REPO, OUT
+from eda_common import REPO, MS_OUT as OUT
 
 TH_ROOT = os.path.join(REPO, os.environ.get("SSLABLU_MS_THOMAS", "central_ridge_runs/thomas_merged_novtx"))
 RB_ROOT = os.path.join(REPO, os.environ.get("SSLABLU_MS_RB", "central_ridge_runs/solver_merged_novtx"))

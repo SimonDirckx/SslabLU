@@ -28,6 +28,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 OUT = os.environ.get("SSLABLU_EDA_OUT", os.path.join(REPO, "channel_sweep_eda_out"))
 os.makedirs(OUT, exist_ok=True)
+# manuscript_load.py / manuscript_figs.py: the post-merge, vertex-fix-off figure set
+# (the originals in channel_sweep_eda_out/manuscript_figs/ are kept)
+MS_OUT = os.environ.get("SSLABLU_EDA_OUT", os.path.join(REPO, "channel_sweep_eda_out", "merged_novtx"))
 ROWS_PKL = os.path.join(OUT, "eda_rows.pkl")
 rows = pickle.load(open(ROWS_PKL, "rb")) if os.path.exists(ROWS_PKL) else []
 
