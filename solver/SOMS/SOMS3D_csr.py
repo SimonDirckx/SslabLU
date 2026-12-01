@@ -90,7 +90,106 @@ def _svd_interp(E_src, E_tgt):
 
 
 # ---------------------------------------------------------------------------
-# 1D Leg <-> Cheb-full interpolators (basis dim = p)
+# Domino grids:  p_cheb = p + p_cheb_const across the merge, n_long = the odd
+# integer nearest p_factor * p_cheb along it (odd -> the interface is a grid
+# plane).  p_cheb_const = 0, p_factor = sqrt(2) is the original SOMS3D grid.
+# ---------------------------------------------------------------------------
+
+P_FACTOR = np.sqrt(2.0)
+
+
+def grid_counts(p, p_cheb_const=0, p_factor=P_FACTOR):
+    """(p_cheb, n_long) for p Gauss nodes per face direction."""
+    pc = p + p_cheb_const
+    nl = max(2 * int(np.round((p_factor * pc - 1) / 2)) + 1, 3)
+    return pc, nl
+
+
+def _short_grid(p, scl, p_cheb_const=0):
+    """Cross-merge grid: p + p_cheb_const Cheb-with-endpoints nodes on [0, scl]."""
+    return _cheb_1d(p + p_cheb_const, scl)
+
+
+def _long_grid(p, scl, p_cheb_const=0, p_factor=P_FACTOR):
+    """Merged-direction grid on [0, 2 scl]: n_long nodes (odd, centre node).
+    Returns (D, pts, n_long)."""
+    nl = grid_counts(p, p_cheb_const, p_factor)[1]
+    D, pts = _cheb_1d(nl, 2 * scl)
+    return D, pts, nl
+
+
+def _cheb_nodes_interp(nodes, L, t):
+    """Values at the 1D Cheb-with-endpoints nodes `nodes` of [0, L] -> values at t
+    (degree len(nodes) - 1 interpolant).  Shape (len(t), len(nodes))."""
+    n = len(nodes)
+    return _svd_interp(chebpoly.chebvander(2 * np.asarray(nodes) / L - 1, n - 1),
+                       chebpoly.chebvander(2 * np.asarray(t) / L - 1, n - 1))
+
+
+def _cheb_to_gauss_1d(p, scl, p_cheb_const=0):
+    """p + p_cheb_const Cheb values on [0, scl] -> p Gauss values on (0, scl)."""
+    return _cheb_nodes_interp(_short_grid(p, scl, p_cheb_const)[1], scl,
+                              _legendre_1d(p, scl)[0])
+
+
+def boundary_lift(XY, nodes, XYu, ps, scls, weighted=True, tol=1e-10):
+    """
+    Domino lift  B = E^+  (rows: the boundary grid nodes `nodes`, in that order;
+    columns: the Gauss face DOFs XYu of the surrounding faces).
+
+    E maps the Chebyshev values on the whole boundary surface of the domino
+    (edges and corners shared between faces) to the Gauss nodes XYu: each
+    Gauss node lies on one face plane and is evaluated from the tensor
+    Chebyshev interpolant on that face.  E^+ is the least-squares inverse,
+    Gauss weighted (face quadrature weights) when weighted=True; where E is
+    rank deficient (p_cheb_const > 0) it is the minimum-norm solution.
+
+    Returns B, and info (rank, nullity, cond of the nonzero part).
+    """
+    Xb = XY[nodes]
+    lim = XY.max(axis=0)
+    E = np.zeros((XYu.shape[0], len(nodes)))
+    filled = np.zeros(XYu.shape[0], dtype=bool)
+    for f in range(3):
+        a, b = [ax for ax in range(3) if ax != f]
+        for val in (0.0, lim[f]):
+            rows = np.where(np.abs(XYu[:, f] - val) < tol)[0]
+            cols = np.where(np.abs(Xb[:, f] - val) < tol)[0]
+            if len(rows) == 0:
+                continue
+            ua = np.unique(np.round(Xb[cols, a], 12)); ub = np.unique(np.round(Xb[cols, b], 12))
+            ia = np.searchsorted(ua, np.round(Xb[cols, a], 12))
+            ib = np.searchsorted(ub, np.round(Xb[cols, b], 12))
+            assert len(ua) * len(ub) == len(cols), "face nodes are not a tensor grid"
+            Wa = _cheb_nodes_interp(ua, lim[a], XYu[rows, a])
+            Wb = _cheb_nodes_interp(ub, lim[b], XYu[rows, b])
+            E[np.ix_(rows, cols)] = Wa[:, ia] * Wb[:, ib]
+            filled[rows] = True
+    assert filled.all(), "a Gauss node lies on no domino face"
+
+    if weighted:
+        w = np.ones(XYu.shape[0])
+        for ax in range(3):
+            leg, wl = _legendre_1d(ps[ax], scls[ax])
+            c = XYu[:, ax]
+            on_face = (np.abs(c) < tol) | (np.abs(c - lim[ax]) < tol)
+            r = np.mod(c, scls[ax])                       # position within its panel
+            k = np.argmin(np.abs(r[:, None] - leg[None, :]), axis=1)
+            w = np.where(on_face, w, w * wl[k])
+        sw = np.sqrt(w)
+    else:
+        sw = np.ones(XYu.shape[0])
+    U, sv, Vt = np.linalg.svd(sw[:, None] * E, full_matrices=False)
+    keep = sv > 1e-12 * sv[0]
+    B = (Vt[keep].T / sv[keep]) @ U[:, keep].T * sw[None, :]
+    info = {'rank': int(keep.sum()), 'nullity': int(len(nodes) - keep.sum()),
+            'cond': float(sv[0] / sv[keep][-1]), 'shape_E': E.shape}
+    return B, info
+
+
+# ---------------------------------------------------------------------------
+# 1D Leg <-> Cheb-full interpolators (basis dim = p)   [legacy, not used by
+# the E^+ lift; kept for reference]
 # ---------------------------------------------------------------------------
 
 def _leg_to_chebfull_1d(p, scl):
@@ -169,7 +268,7 @@ def interp_ops(px, py, pz, scl_x, scl_y, scl_z):
 # Merged-box operator and disjoint face partition
 # ---------------------------------------------------------------------------
 
-def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs):
+def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, p_cheb_const=0, p_factor=P_FACTOR):
     """
     Build the merged-box operator and a disjoint partition of its boundary
     Ib_dir into 6 face-blocks.
@@ -199,13 +298,14 @@ def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs):
       Down  (z = 0)     gets nodes with z = 0   AND  0 < x < xlim AND 0 < y < ylim
       Up    (z = zlim)  gets nodes with z = zlim AND  0 < x < xlim AND 0 < y < ylim
     """
-    Dx, xpts = _cheb_1d(px, scl_x)
-    Dy, ypts = _cheb_1d(py, scl_y)
-    Dz, zpts = _cheb_1d(pz, scl_z)
+    c, f = p_cheb_const, p_factor
+    Dx, xpts = _short_grid(px, scl_x, c)
+    Dy, ypts = _short_grid(py, scl_y, c)
+    Dz, zpts = _short_grid(pz, scl_z, c)
 
-    Dx2, xpts2, pj_x = _joined_cheb_1d(px, scl_x)
-    Dy2, ypts2, pj_y = _joined_cheb_1d(py, scl_y)
-    Dz2, zpts2, pj_z = _joined_cheb_1d(pz, scl_z)
+    Dx2, xpts2, pj_x = _long_grid(px, scl_x, c, f)
+    Dy2, ypts2, pj_y = _long_grid(py, scl_y, c, f)
+    Dz2, zpts2, pj_z = _long_grid(pz, scl_z, c, f)
 
     if dir == 0:
         Dx = Dx2;   xj = xpts2;   xlim, ylim, zlim = 2 * scl_x, scl_y, scl_z
@@ -343,14 +443,14 @@ def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs):
 # per direction, reuse for every interior centerline face of that direction.
 # ---------------------------------------------------------------------------
 
-def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z):
+def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, p_cheb_const=0, p_factor=P_FACTOR):
     """
     Build the merged-box collocation grid in local coords and the disjoint
     boundary face partition. Returns a tuple of pure-geometry arrays.
     """
     # Call L_op with all-zero coeffs just to recover all the index sets and XY.
     # (Cheaper than duplicating the partition logic.)
-    info = L_op(dir, px, py, pz, scl_x, scl_y, scl_z, {})
+    info = L_op(dir, px, py, pz, scl_x, scl_y, scl_z, {}, p_cheb_const, p_factor)
     XY = info['XY']
     Ii_dir = info['Ii_dir']
     Ib_dir = info['Ib_dir']
@@ -375,7 +475,8 @@ def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z):
             info['pj_x'], info['pj_y'], info['pj_z'])
 
 
-def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None):
+def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None,
+                       p_cheb_const=0, p_factor=P_FACTOR):
     """
     Build the 3D first-derivative operators Dx_3d, Dy_3d, Dz_3d and only the
     mixed second-derivative operators Dij[i][j] = D_i @ D_j that the user's
@@ -388,12 +489,13 @@ def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None):
 
     Returns (Dx_3d, Dy_3d, Dz_3d, Dij) where Dij is a 3x3 list (entries may be None).
     """
-    Dx, _ = _cheb_1d(px, scl_x)
-    Dy, _ = _cheb_1d(py, scl_y)
-    Dz, _ = _cheb_1d(pz, scl_z)
-    Dx2, _, _ = _joined_cheb_1d(px, scl_x)
-    Dy2, _, _ = _joined_cheb_1d(py, scl_y)
-    Dz2, _, _ = _joined_cheb_1d(pz, scl_z)
+    c, f = p_cheb_const, p_factor
+    Dx, _ = _short_grid(px, scl_x, c)
+    Dy, _ = _short_grid(py, scl_y, c)
+    Dz, _ = _short_grid(pz, scl_z, c)
+    Dx2, _, _ = _long_grid(px, scl_x, c, f)
+    Dy2, _, _ = _long_grid(py, scl_y, c, f)
+    Dz2, _, _ = _long_grid(pz, scl_z, c, f)
 
     if dir == 0:
         Dx = Dx2
@@ -438,48 +540,28 @@ def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None):
     return Dx_3d, Dy_3d, Dz_3d, Dij, L_buf, tmp_buf
 
 
-def precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z):
+def precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
+                           p_cheb_const=0, p_factor=P_FACTOR, weighted=True):
     """
-    Build the universal lifting matrix C_dir (Legendre face -> Cheb merged-box
-    boundary) and the centerline Cheb -> Legendre projection P_out for this
-    direction. Also returns the surrounding-face Legendre coord array XYu.
+    The lifting matrix C_dir = E^+ (Legendre face DOFs of the surrounding faces
+    -> Chebyshev values on the merged-box boundary, rows in Ibox order; see
+    boundary_lift) and the centerline output map P_out (p_cheb^2 Chebyshev ->
+    p^2 Gauss on the interface).  Also returns the surrounding-face Legendre
+    coordinates XYu, and the rank information of E in ops_info.
     """
-    (XY, Ii_dir, Ib_dir, Ibox, Ibox_inv,
-     Ic_dir, Ic_edge,
-     cl_xy_idx, cl_source_flag, cl_source_pos,
-     Il_dir, If_dir, Id_dir, Iu_dir, Ibk_dir, Ir_dir,
-     Ijl, Ijf, Ijd, Iju, Ijb, Ijr,
-     pj_x, pj_y, pj_z) = geom
-
-    ops = interp_ops(px, py, pz, scl_x, scl_y, scl_z)
-
-    face_names = ['L', 'F', 'D', 'U', 'B', 'R']
-    face_idxs = [Ijl, Ijf, Ijd, Iju, Ijb, Ijr]
-    face_dir_idxs = [Il_dir, If_dir, Id_dir, Iu_dir, Ibk_dir, Ir_dir]
-
-    XYu, Iul, Iuf, Iud, Iuu, Iub, Iur = XYU(dir, px, py, pz, scl_x, scl_y, scl_z)
-    col_idxs = [Iul, Iuf, Iud, Iuu, Iub, Iur]
-
-    n_box = len(Ibox)
-    n_leg_total = XYu.shape[0]
-    C_dir = np.zeros((n_box, n_leg_total))
-
-    for fname, Ij, Iface_dir, Icol in zip(face_names, face_idxs, face_dir_idxs, col_idxs):
-        lift_full = _face_lift(dir, fname, ops, px, py, pz, pj_x, pj_y, pj_z)
-        rows_full = _face_full_row_order(dir, fname, XY, pj_x, pj_y, pj_z, px, py, pz)
-        XY_idx_of_face = Ib_dir[Iface_dir]
-        rows_full_to_pos = {int(rf): i for i, rf in enumerate(rows_full)}
-        lift_row_pick = np.array([rows_full_to_pos[int(g)] for g in XY_idx_of_face])
-        C_dir[np.ix_(Ij, Icol)] = lift_full[lift_row_pick, :]
-
-    C2Lx, C2Ly, C2Lz = ops['C2L_x'], ops['C2L_y'], ops['C2L_z']
+    (XY, Ii_dir, Ib_dir, Ibox, Ibox_inv, *_) = geom
+    XYu = XYU(dir, px, py, pz, scl_x, scl_y, scl_z)[0]
+    C_dir, info = boundary_lift(XY, Ib_dir[Ibox], XYu, (px, py, pz),
+                                (scl_x, scl_y, scl_z), weighted)
+    c = p_cheb_const
+    C2L = [_cheb_to_gauss_1d(p, s_, c) for p, s_ in ((px, scl_x), (py, scl_y), (pz, scl_z))]
     if dir == 0:
-        P_out = np.kron(C2Ly, C2Lz)
+        P_out = np.kron(C2L[1], C2L[2])
     elif dir == 1:
-        P_out = np.kron(C2Lx, C2Lz)
+        P_out = np.kron(C2L[0], C2L[2])
     else:
-        P_out = np.kron(C2Lx, C2Ly)
-
+        P_out = np.kron(C2L[0], C2L[1])
+    precompute_local_S_ops.last_info = info
     return C_dir, P_out, XYu
 
 
@@ -863,139 +945,26 @@ def _resolve_coeffs_on_merged_box(coeffs, dir, px, py, pz,
 
 
 def local_S(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, origin=None,
-            forcing=None, check_ordering=False):
+            forcing=None, check_ordering=False, p_cheb_const=0,
+            p_factor=P_FACTOR, weighted=True):
     """
-    Build S_dir (and optionally the forcing trace b_dir) for one merged
-    box-pair.
+    S_dir (and the forcing trace b_dir) for one merged box-pair, through the
+    same pipeline as SOMS_solver_sparse (precompute_* + local_S_fast):
 
-    S_dir maps Legendre data on the 6 surrounding faces of the merged
-    box-pair to the Legendre trace on the centerline interface.
+        u_centerline + S_dir @ u_surrounding = b_dir    (sign as in assembly)
 
-    With forcing, the centerline-trace identity for this merged pair is
-
-        u_centerline + S_dir @ u_surrounding = b_dir
-
-    where b_dir is the projection of L_ii^{-1} f_i onto the centerline
-    face Legendre nodes. b_dir is zero when forcing is None or identically 0.
-
-    Parameters
-    ----------
-    coeffs : dict
-        Subset of keys 'c11'...'c33','c1','c2','c3','c'. Scalars or
-        vectorized callables f(x, y, z).
-    origin : tuple or None
-        (x0, y0, z0) global position of the merged-box-pair's lower corner.
-    forcing : callable or scalar or None
-        f(x, y, z) right-hand side of L u = f. If None or 0, b_dir is zero.
-
-    Returns
-    -------
-    S_dir : (n_leg_centerline, n_leg_surrounding) ndarray
-    b_dir : (n_leg_centerline,) ndarray
+    Returns S_dir (n_leg_centerline, n_leg_surrounding), b_dir.
     """
-    resolved = _resolve_coeffs_on_merged_box(
-        coeffs, dir, px, py, pz, scl_x, scl_y, scl_z, origin
-    )
-    info = L_op(dir, px, py, pz, scl_x, scl_y, scl_z, resolved)
-    L = info['L']
-    XY = info['XY']
-    Ii_dir = info['Ii_dir']; Ib_dir = info['Ib_dir']
-    Ibox = info['Ibox']
-    Ic_dir = info['Ic_dir']; Ic_edge = info['Ic_edge']
-    Ijl, Ijf, Ijd, Iju, Ijb, Ijr = info['Ijl'], info['Ijf'], info['Ijd'], info['Iju'], info['Ijb'], info['Ijr']
-    pj_x, pj_y, pj_z = info['pj_x'], info['pj_y'], info['pj_z']
-
-    Lii = L[np.ix_(Ii_dir, Ii_dir)]
-    Lib = L[np.ix_(Ii_dir, Ib_dir)]
-    Lib_box = Lib[:, Ibox]
-
-    ops = interp_ops(px, py, pz, scl_x, scl_y, scl_z)
-
-    face_names = ['L', 'F', 'D', 'U', 'B', 'R']
-    face_idxs  = [Ijl, Ijf, Ijd, Iju, Ijb, Ijr]
-    face_dir_idxs = [info['Il_dir'], info['If_dir'], info['Id_dir'],
-                     info['Iu_dir'], info['Ibk_dir'], info['Ir_dir']]
-
-    XYu, Iul, Iuf, Iud, Iuu, Iub, Iur = XYU(dir, px, py, pz, scl_x, scl_y, scl_z)
-    col_idxs = [Iul, Iuf, Iud, Iuu, Iub, Iur]
-
-    n_box = len(Ibox)
-    n_leg_total = XYu.shape[0]
-    C_dir = np.zeros((n_box, n_leg_total))
-
-    for fname, Ij, Iface_dir, Icol in zip(face_names, face_idxs, face_dir_idxs, col_idxs):
-        lift_full = _face_lift(dir, fname, ops, px, py, pz, pj_x, pj_y, pj_z)
-        rows_full = _face_full_row_order(dir, fname, XY, pj_x, pj_y, pj_z, px, py, pz)
-        XY_idx_of_face = Ib_dir[Iface_dir]
-        rows_full_to_pos = {int(rf): i for i, rf in enumerate(rows_full)}
-        lift_row_pick = np.array([rows_full_to_pos[int(g)] for g in XY_idx_of_face])
-        C_dir[np.ix_(Ij, Icol)] = lift_full[lift_row_pick, :]
-
-    # Homogeneous part: -L_ii^{-1} L_ib u_b, restricted to centerline interior
-    u_int_full = -np.linalg.solve(Lii, Lib_box @ C_dir)
-    centerline_int = u_int_full[Ic_dir, :]
-
-    Ibox_inv = np.empty(len(Ibox), dtype=np.int64)
-    Ibox_inv[Ibox] = np.arange(len(Ibox))
-    centerline_edge = C_dir[Ibox_inv[Ic_edge], :]
-
-    cl_xy_idx, cl_source_flag, cl_source_pos = _build_centerline_map(
-        dir, XY, info, Ic_dir, Ic_edge
-    )
-    n_center = len(cl_xy_idx)
-
-    centerline_trace = np.zeros((n_center, n_leg_total))
-    for i in range(n_center):
-        if cl_source_flag[i] == 0:
-            centerline_trace[i, :] = centerline_int[cl_source_pos[i], :]
-        else:
-            centerline_trace[i, :] = centerline_edge[cl_source_pos[i], :]
-
-    C2Lx, C2Ly, C2Lz = ops['C2L_x'], ops['C2L_y'], ops['C2L_z']
-    if dir == 0:
-        P_out = np.kron(C2Ly, C2Lz)
-    elif dir == 1:
-        P_out = np.kron(C2Lx, C2Lz)
-    else:
-        P_out = np.kron(C2Lx, C2Ly)
-
-    S_dir = P_out @ centerline_trace
-
-    # ----- Forcing trace b_dir -----
-    # Particular solution: u_i_part = L_ii^{-1} f_i, evaluated on the merged-box
-    # interior nodes Ii_dir. Centerline trace contribution = P_out @ (vector with
-    # u_i_part at Ic_dir positions, 0 at Ic_edge positions).
-    if forcing is None:
-        b_dir = np.zeros(S_dir.shape[0])
-    else:
-        # Sample forcing on the merged-box interior nodes (in global coords).
-        x0, y0, z0 = origin if origin is not None else (0.0, 0.0, 0.0)
-        xi = XY[Ii_dir, 0] + x0
-        yi = XY[Ii_dir, 1] + y0
-        zi = XY[Ii_dir, 2] + z0
-        if callable(forcing):
-            fi = np.asarray(forcing(xi, yi, zi), dtype=float)
-            if fi.ndim == 0:
-                fi = np.full(len(xi), float(fi))
-        else:
-            fi = np.full(len(xi), float(forcing))
-        if np.all(fi == 0.0):
-            b_dir = np.zeros(S_dir.shape[0])
-        else:
-            u_part_int = np.linalg.solve(Lii, fi)
-            # Centerline interior values come from u_part_int[Ic_dir];
-            # centerline edge values are zero (forcing acts on interior only).
-            centerline_vec = np.zeros(n_center)
-            for i in range(n_center):
-                if cl_source_flag[i] == 0:
-                    centerline_vec[i] = u_part_int[Ic_dir[cl_source_pos[i]]]
-                # else: edge node, contributes 0
-            b_dir = P_out @ centerline_vec
-
+    kw = dict(p_cheb_const=p_cheb_const, p_factor=p_factor)
+    geom = precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, **kw)
+    diffops = precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=coeffs, **kw)
+    ops = precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
+                                 weighted=weighted, **kw)
+    S_dir, b_dir, _ = local_S_fast(dir, geom, diffops, ops, coeffs,
+                                   origin if origin is not None else (0., 0., 0.), forcing)
     if check_ordering:
         _check_local_ordering(dir, px, py, pz, scl_x, scl_y, scl_z,
-                              S_dir, XY, cl_xy_idx, XYu)
-
+                              S_dir, geom[0], geom[7], ops[2], p_cheb_const)
     return S_dir, b_dir
 
 
@@ -1098,7 +1067,7 @@ def _build_centerline_map(dir, XY, info, Ic_dir, Ic_edge):
 
 
 def _check_local_ordering(dir, px, py, pz, scl_x, scl_y, scl_z,
-                          S_dir, XY, cl_xy_idx, XYu):
+                          S_dir, XY, cl_xy_idx, XYu, p_cheb_const=0):
     """Sanity checks on shapes and centerline ordering."""
     # Centerline face has p_a * p_b Legendre nodes
     if dir == 0:
@@ -1114,7 +1083,9 @@ def _check_local_ordering(dir, px, py, pz, scl_x, scl_y, scl_z,
         f"local_S({dir}): col count {S_dir.shape[1]} != {XYu.shape[0]}"
 
     # Centerline Cheb-full count
-    expected_cl = px * py if dir == 2 else (py * pz if dir == 0 else px * pz)
+    c = p_cheb_const
+    expected_cl = (px + c) * (py + c) if dir == 2 else \
+        ((py + c) * (pz + c) if dir == 0 else (px + c) * (pz + c))
     assert len(cl_xy_idx) == expected_cl, \
         f"local_S({dir}): centerline full count {len(cl_xy_idx)} != {expected_cl}"
 
@@ -1587,7 +1558,8 @@ def construct_SOMS_sparse(nxy, nyz, nxz, md_vec, b_vec, n_dofs, tiling,
 
 def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
                        coeffs=None, ct_pde=True, forcing=None,
-                       dbg=0, check_ordering=False):
+                       dbg=0, check_ordering=False,
+                       p_cheb_const=0, p_factor=P_FACTOR, weighted=True):
     """
     Build the SOMS3D system Sii, Sib (and forcing trace ftild) for a general
     2nd-order elliptic PDE on the cuboid [0, Lx] x [0, Ly] x [0, Lz] tiled
@@ -1624,6 +1596,19 @@ def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
 
     Returns
     -------
+    p_cheb_const : domino grid has p + p_cheb_const Chebyshev nodes per
+        direction across the merge (default 0, the original SOMS3D grid;
+        2 matches an HPS leaf).
+    p_factor : n_long = odd integer nearest p_factor * (p + p_cheb_const)
+        nodes along the merge (default sqrt(2)).
+    weighted : the lift E^+ (see boundary_lift) is the Gauss-weighted
+        least-squares inverse of the domino boundary interpolation (default);
+        False = unweighted.  For p_cheb_const > 0, E is rank deficient (the
+        values along the domino's long edges are not seen by any Gauss node)
+        and E^+ is the minimum-norm solution.
+
+    Returns
+    -------
     Sii, Sib : sparse CSR matrices
     ftild : ndarray of length n_dofs
         Global forcing trace. Use ftild[Ii] in the RHS of the interior solve.
@@ -1637,11 +1622,21 @@ def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
     scl_x, scl_y, scl_z = Lx / nbx, Ly / nby, Lz / nbz
 
     if dbg > 0: print("Precomputing per-direction geometry / diffops / lift-project ops ...")
-    geom = [precompute_geometry(d, px, py, pz, scl_x, scl_y, scl_z) for d in (0, 1, 2)]
-    diffops = [precompute_diffops(d, px, py, pz, scl_x, scl_y, scl_z, coeffs=coeffs)
+    gkw = dict(p_cheb_const=p_cheb_const, p_factor=p_factor)
+    geom = [precompute_geometry(d, px, py, pz, scl_x, scl_y, scl_z, **gkw) for d in (0, 1, 2)]
+    diffops = [precompute_diffops(d, px, py, pz, scl_x, scl_y, scl_z, coeffs=coeffs, **gkw)
                for d in (0, 1, 2)]
-    ops_pkg = [precompute_local_S_ops(d, geom[d], px, py, pz, scl_x, scl_y, scl_z)
-               for d in (0, 1, 2)]
+    ops_pkg, lift_info = [], []
+    for d in (0, 1, 2):
+        ops_pkg.append(precompute_local_S_ops(d, geom[d], px, py, pz, scl_x, scl_y, scl_z,
+                                              weighted=weighted, **gkw))
+        lift_info.append(precompute_local_S_ops.last_info)
+    SOMS_solver_sparse.lift_info = lift_info
+    if dbg > 0:
+        for d, li in enumerate(lift_info):
+            print(f"  dir {d}: grid {grid_counts([px, py, pz][d], p_cheb_const, p_factor)}, "
+                  f"E {li['shape_E']}, rank {li['rank']}, nullity {li['nullity']}, "
+                  f"cond {li['cond']:.2e}")
 
     if ct_pde:
         if dbg > 0: print("Computing local S matrices (constant-coefficient mode) ...")
