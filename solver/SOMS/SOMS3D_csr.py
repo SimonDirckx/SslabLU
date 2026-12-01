@@ -187,6 +187,68 @@ def boundary_lift(XY, nodes, XYu, ps, scls, weighted=True, tol=1e-10):
     return B, info
 
 
+def _lift_1d(cheb_nodes, L, g_pts, g_wts, weighted):
+    """1D map from Gauss values at g_pts to the Cheb-with-endpoints nodes of
+    [0, L] (shape (n_c, n_g)):
+      n_g >= n_c : least-squares inverse of Chebyshev evaluation (degree
+                   n_c - 1 fitted to the n_g values), Gauss weighted if asked;
+      n_g <  n_c : degree n_g - 1 interpolant of the Gauss values, evaluated
+                   (extrapolated) on the Chebyshev nodes (HPS-style)."""
+    n_c, n_g = len(cheb_nodes), len(g_pts)
+    if n_g >= n_c:
+        Ev = _cheb_nodes_interp(cheb_nodes, L, g_pts)                 # (n_g, n_c)
+        sw = np.sqrt(g_wts) if weighted else np.ones(n_g)
+        return np.linalg.pinv(sw[:, None] * Ev) * sw[None, :]
+    tg = 2 * np.asarray(g_pts) / L - 1
+    tc = 2 * np.asarray(cheb_nodes) / L - 1
+    return _svd_interp(chebpoly.chebvander(tg, n_g - 1), chebpoly.chebvander(tc, n_g - 1))
+
+
+def face_avg_lift(XY, nodes, XYu, ps, scls, weighted=True, tol=1e-10):
+    """
+    HPS-style domino lift (face_avg=True): every face of the domino is lifted
+    on its own from its Gauss data by a tensor product of 1D maps (_lift_1d:
+    degree p - 1 interpolation along axes with p Gauss values, least-squares
+    inverse along the long axis with 2p Gauss values), and boundary nodes
+    shared by several faces (edges: 2, corners: 3) get the arithmetic mean of
+    the faces' values, as in hpsmultidomain (HPS_Disc._get_interp_mat).
+
+    Rows: the boundary grid nodes `nodes` (in that order); columns: XYu.
+    """
+    Xb = XY[nodes]
+    lim = XY.max(axis=0)
+    B = np.zeros((len(nodes), XYu.shape[0]))
+    cnt = np.zeros(len(nodes))
+    for f in range(3):
+        a, b = [ax for ax in range(3) if ax != f]
+        for val in (0.0, lim[f]):
+            rows = np.where(np.abs(XYu[:, f] - val) < tol)[0]           # Gauss nodes of the face
+            cols = np.where(np.abs(Xb[:, f] - val) < tol)[0]            # Chebyshev nodes of the face
+            if len(rows) == 0:
+                continue
+            ua = np.unique(np.round(Xb[cols, a], 12)); ub = np.unique(np.round(Xb[cols, b], 12))
+            ia = np.searchsorted(ua, np.round(Xb[cols, a], 12))
+            ib = np.searchsorted(ub, np.round(Xb[cols, b], 12))
+            ga = np.unique(np.round(XYu[rows, a], 12)); gb = np.unique(np.round(XYu[rows, b], 12))
+            ja = np.searchsorted(ga, np.round(XYu[rows, a], 12))
+            jb = np.searchsorted(gb, np.round(XYu[rows, b], 12))
+            assert len(ga) * len(gb) == len(rows), "face Gauss nodes are not a tensor grid"
+
+            def wts(g, ax):
+                leg, wl = _legendre_1d(ps[ax], scls[ax])
+                k = np.argmin(np.abs(np.mod(g, scls[ax])[:, None] - leg[None, :]), axis=1)
+                return wl[k]
+            Ma = _lift_1d(ua, lim[a], ga, wts(ga, a), weighted)          # (n_ua, n_ga)
+            Mb = _lift_1d(ub, lim[b], gb, wts(gb, b), weighted)
+            B[np.ix_(cols, rows)] += Ma[ia][:, ja] * Mb[ib][:, jb]
+            cnt[cols] += 1
+    assert np.all(cnt > 0), "a boundary node lies on no face"
+    B /= cnt[:, None]
+    info = {'rank': -1, 'nullity': -1, 'cond': float('nan'),
+            'shape_E': (XYu.shape[0], len(nodes)), 'method': 'face_avg'}
+    return B, info
+
+
 # ---------------------------------------------------------------------------
 # 1D Leg <-> Cheb-full interpolators (basis dim = p)   [legacy, not used by
 # the E^+ lift; kept for reference]
@@ -541,7 +603,8 @@ def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None,
 
 
 def precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
-                           p_cheb_const=0, p_factor=P_FACTOR, weighted=True):
+                           p_cheb_const=0, p_factor=P_FACTOR, weighted=True,
+                           face_avg=False):
     """
     The lifting matrix C_dir = E^+ (Legendre face DOFs of the surrounding faces
     -> Chebyshev values on the merged-box boundary, rows in Ibox order; see
@@ -551,7 +614,8 @@ def precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
     """
     (XY, Ii_dir, Ib_dir, Ibox, Ibox_inv, *_) = geom
     XYu = XYU(dir, px, py, pz, scl_x, scl_y, scl_z)[0]
-    C_dir, info = boundary_lift(XY, Ib_dir[Ibox], XYu, (px, py, pz),
+    lift = face_avg_lift if face_avg else boundary_lift
+    C_dir, info = lift(XY, Ib_dir[Ibox], XYu, (px, py, pz),
                                 (scl_x, scl_y, scl_z), weighted)
     c = p_cheb_const
     C2L = [_cheb_to_gauss_1d(p, s_, c) for p, s_ in ((px, scl_x), (py, scl_y), (pz, scl_z))]
@@ -946,7 +1010,7 @@ def _resolve_coeffs_on_merged_box(coeffs, dir, px, py, pz,
 
 def local_S(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, origin=None,
             forcing=None, check_ordering=False, p_cheb_const=0,
-            p_factor=P_FACTOR, weighted=True):
+            p_factor=P_FACTOR, weighted=True, face_avg=False):
     """
     S_dir (and the forcing trace b_dir) for one merged box-pair, through the
     same pipeline as SOMS_solver_sparse (precompute_* + local_S_fast):
@@ -959,7 +1023,7 @@ def local_S(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, origin=None,
     geom = precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, **kw)
     diffops = precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=coeffs, **kw)
     ops = precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
-                                 weighted=weighted, **kw)
+                                 weighted=weighted, face_avg=face_avg, **kw)
     S_dir, b_dir, _ = local_S_fast(dir, geom, diffops, ops, coeffs,
                                    origin if origin is not None else (0., 0., 0.), forcing)
     if check_ordering:
@@ -1559,7 +1623,8 @@ def construct_SOMS_sparse(nxy, nyz, nxz, md_vec, b_vec, n_dofs, tiling,
 def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
                        coeffs=None, ct_pde=True, forcing=None,
                        dbg=0, check_ordering=False,
-                       p_cheb_const=0, p_factor=P_FACTOR, weighted=True):
+                       p_cheb_const=0, p_factor=P_FACTOR, weighted=True,
+                       face_avg=False):
     """
     Build the SOMS3D system Sii, Sib (and forcing trace ftild) for a general
     2nd-order elliptic PDE on the cuboid [0, Lx] x [0, Ly] x [0, Lz] tiled
@@ -1606,6 +1671,11 @@ def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
         False = unweighted.  For p_cheb_const > 0, E is rank deficient (the
         values along the domino's long edges are not seen by any Gauss node)
         and E^+ is the minimum-norm solution.
+    face_avg : False (default) -> the joint lift E^+ above.  True -> HPS-style
+        lift (face_avg_lift): each face lifted on its own (degree p - 1
+        interpolation across the face, least squares along the merge), shared
+        edge / corner nodes averaged over their faces.  Well defined for any
+        p_cheb_const.
 
     Returns
     -------
@@ -1629,7 +1699,7 @@ def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
     ops_pkg, lift_info = [], []
     for d in (0, 1, 2):
         ops_pkg.append(precompute_local_S_ops(d, geom[d], px, py, pz, scl_x, scl_y, scl_z,
-                                              weighted=weighted, **gkw))
+                                              weighted=weighted, face_avg=face_avg, **gkw))
         lift_info.append(precompute_local_S_ops.last_info)
     SOMS_solver_sparse.lift_info = lift_info
     if dbg > 0:

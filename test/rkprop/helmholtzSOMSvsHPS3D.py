@@ -50,6 +50,9 @@ parser.add_argument("--p-cheb-const", type=int, default=0,
 parser.add_argument("--p-factor", type=float, default=np.sqrt(2.0),
                     help="SOMS long direction: odd integer nearest p_factor (p + c)")
 parser.add_argument("--unweighted", action="store_true", help="SOMS with the unweighted lift")
+parser.add_argument("--face-avg", action="store_true",
+                    help="SOMS HPS-style lift: each domino face lifted on its own, shared "
+                         "edge/corner nodes averaged (needed for --p-cheb-const > 0)")
 parser.add_argument("--mumps-block", type=int, default=None,
                     help="MUMPS ICNTL(15) block size (default p^2, one face; 0 = off)")
 args = parser.parse_args()
@@ -129,15 +132,18 @@ Sii, Sib, _, XY_s, Ii_s, Ib_s = soms3d.SOMS_solver_sparse(
     p, p, p, nb, nb, nb, 1., 1., 1.,
     coeffs={'c11': 1., 'c22': 1., 'c33': 1., 'c': kh**2}, ct_pde=True,
     p_cheb_const=args.p_cheb_const, p_factor=args.p_factor,
-    weighted=not args.unweighted)
+    weighted=not args.unweighted, face_avg=args.face_avg)
 t_build = time.time() - tic
 lift = soms3d.SOMS_solver_sparse.lift_info[0]
 ctx, t_an, t_fac = mumps_factor(Sii, mblock)
 ui, t_sol = mumps_solve(ctx, -(Sib @ u_exact(XY_s[Ib_s])))
 results['SOMS'] = dict(n=Sii.shape[0], nnz=Sii.nnz, build=t_build, analysis=t_an,
                        factor=t_fac, solve=t_sol, err=errors(ui, u_exact(XY_s[Ii_s])))
-print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift) done; "
-      f"E {lift['shape_E']}, rank {lift['rank']}, nullity {lift['nullity']}")
+if args.face_avg:
+    print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift, face-averaged) done")
+else:
+    print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift) done; "
+          f"E {lift['shape_E']}, rank {lift['rank']}, nullity {lift['nullity']}")
 del ctx
 
 # ---------------------------------------------------------------------------
