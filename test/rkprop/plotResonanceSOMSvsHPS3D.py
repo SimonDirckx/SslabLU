@@ -50,11 +50,16 @@ if args.from_csv is None:
     rows = []
     for k in range(args.kmin, args.kmax + 1):
         delta = 10.0 ** (-k)
-        out = subprocess.run([sys.executable, TEST, "--p", str(args.p), "--nb", str(args.nb),
-                              "--kh", repr(k0 + delta),
-                              "--p-cheb-const", str(args.p_cheb_const),
-                              "--p-factor", repr(float(args.p_factor))],
-                             capture_output=True, text=True, check=True).stdout
+        cmd = [sys.executable, TEST, "--p", str(args.p), "--nb", str(args.nb),
+               "--kh", repr(k0 + delta),
+               "--p-cheb-const", str(args.p_cheb_const),
+               "--p-factor", repr(float(args.p_factor))]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            sys.stderr.write(f"\n--- child failed (exit {proc.returncode}): {' '.join(cmd)}\n"
+                             f"--- stdout:\n{proc.stdout}\n--- stderr:\n{proc.stderr}\n")
+            sys.exit(proc.returncode)
+        out = proc.stdout
         got = {}
         for line in out.splitlines():
             mt = ROW.match(line)
