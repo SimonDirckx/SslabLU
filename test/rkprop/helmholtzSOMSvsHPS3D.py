@@ -8,11 +8,14 @@ with exact solution u = sum_j w_j cos(kappa |x - x_j|) / |x - x_j| (real part of
 the free-space Green's function, up to a constant), sources x_j placed randomly
 outside the cube, weights w_j ~ U(-1, 1).
 
-Both use nb^3 boxes / leaves with p x p Gauss-Legendre nodes per box face, so the
-skeletons coincide and the errors are measured on the same points.
+Both use nb^3 boxes / leaves with p x p interface nodes per box face: SOMS uses
+Gauss-Legendre nodes, HPS the p x p interior Chebyshev nodes of its (p + 2)^2 leaf
+face (edges and corners dropped; the same Chebyshev grid as the short directions
+of a SOMS domino with --p-cheb-const 2).  The skeleton DOF counts match, the
+points differ, so errors are measured on each method's own skeleton nodes.
 
     SOMS : Sii u_i = -Sib g      domino grid (p + c)^2 x [p_fac (p + c)], c = --p-cheb-const
-    HPS  : Aii u_i = -Aix g      leaf grid (p + 2)^3, GL faces (c12 = 0)
+    HPS  : Aii u_i = -Aix g      leaf grid (p + 2)^3, Chebyshev faces (interior p x p)
 
 Only skeleton errors are reported (no 3D box reconstruction for SOMS).
 
@@ -147,10 +150,10 @@ else:
 del ctx
 
 # ---------------------------------------------------------------------------
-# HPS (hpsmultidomain, torch leaf DtNs, Gauss-Legendre faces)
+# HPS (hpsmultidomain, torch leaf DtNs, Chebyshev faces: no mixed term ->
+# interpolate=False, the interior p x p nodes of each (p + 2)^2 leaf face)
 # ---------------------------------------------------------------------------
 pdo = hps_pdo.PDO_3d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c33=hps_pdo.const(1.),
-                     c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
                      c=hps_pdo.const(-kh**2))
 tic = time.time()
 H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0., 0.], [1., 1., 1.]])), pdo, kh,
@@ -184,7 +187,9 @@ for name, r in results.items():
     print(f"{name:6s}{r['n']:9d}{r['nnz']:12d}{r['build']:10.2f}{r['analysis']:9.2f}"
           f"{r['factor']:9.2f}{r['solve']:10.3f}{tot:10.2f}{r['err'][0]:12.2e}{r['err'][1]:13.2e}")
 print()
-print(f"errors on the interior skeleton nodes ({'identical for both methods' if same else 'NOT identical'})")
+print(f"skeleton: SOMS {len(Ii_s)} DOFs ({p}x{p} Gauss-Legendre per face), HPS {len(XY_hi)} DOFs "
+      f"({p}x{p} interior Chebyshev per face) -> "
+      + ("same points" if same else "different points; errors on each method's own nodes"))
 if same:
     print(f"|u_SOMS - u_HPS| / |u_HPS| on the skeleton = "
           f"{np.linalg.norm(ui[ks] - ui_h[kh_]) / np.linalg.norm(ui_h):.2e}")

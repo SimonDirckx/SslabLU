@@ -9,12 +9,15 @@ Green's functions (real part of (i/4) H0^(1), up to a constant) with sources x_j
 placed randomly outside the square and random weights w_j ~ U(-1, 1).
 
 Both discretizations use the same physical set-up: nb x nb boxes / leaves and p
-Gauss-Legendre nodes per box edge.  The skeleton nodes of the two methods
-therefore coincide, and the errors are measured on the same points.
+interface nodes per box edge: SOMS uses p Gauss-Legendre nodes, HPS its p
+interior Chebyshev nodes of the (p + 2)-point leaf grid (the same Chebyshev grid
+as the short direction of a SOMS domino).  The skeleton DOF counts match, the
+points differ: skeleton errors are measured on each method's own nodes, volume
+errors on the same (p + 2)^2 Chebyshev grids of every box.
 
     SOMS : Sii u_i = -Sib g                    (solver/SOMS/SOMS2D_csr.py)
     HPS  : Aii u_i = -Aix g                    (hpsmultidomain, torch leaf DtNs,
-                                                Gauss-Legendre interfaces, leaf
+                                                Chebyshev interfaces, leaf
                                                 Chebyshev order p + 2; no JAX)
 
 Both sparse systems are factored here with the same python-mumps context.
@@ -199,15 +202,16 @@ results['SOMS']['t_vol'] = time.time() - tic
 results['SOMS']['err_vol'] = errors(UV_s, u_exact(XV_s))
 
 # ---------------------------------------------------------------------------
-# HPS (non-overlapping): hpsmultidomain with Gauss-Legendre interfaces, p GL
-# nodes per leaf edge, leaf Chebyshev order p + 2.  Leaf DtNs in torch, global
+# HPS (non-overlapping): hpsmultidomain with Chebyshev interfaces (no mixed term
+# -> interpolate=False): the p interior nodes of the (p + 2)-point leaf grid per
+# edge, corners dropped; leaf Chebyshev order p + 2.  Leaf DtNs in torch, global
 # assembly in scipy; the factorization is done below with MUMPS.
 # ---------------------------------------------------------------------------
 if args.vc:
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.),
                          c=lambda xx: -kh**2 * (1 + 0.1 * rho_torch(xx)))
 else:
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.),
                          c=hps_pdo.const(-kh**2))
 tic = time.time()
 H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
@@ -262,8 +266,9 @@ print()
 print("err: interior skeleton nodes; vol err: all (p+2)^2 Chebyshev nodes of every box "
       "(SOMS: box Dirichlet solves from the skeleton; HPS: its leaf solves); "
       "vol[s] = reconstruction time, not in total")
-print("skeleton nodes "
-      f"({'identical for both methods' if same_nodes else 'NOT identical'})")
+print(f"skeleton: SOMS {len(Ii_s)} DOFs ({p} Gauss-Legendre per edge), HPS {len(XY_hi)} DOFs "
+      f"({p} interior Chebyshev per edge) -> "
+      + ("same points" if same_nodes else "different points; skeleton errors on each method's own nodes"))
 if same_nodes:
     d = ui[ks] - ui_h[kh_]
     print(f"|u_SOMS - u_HPS| / |u_HPS| on the skeleton = "

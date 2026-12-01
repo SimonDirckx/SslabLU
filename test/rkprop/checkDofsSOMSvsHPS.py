@@ -1,9 +1,12 @@
 """
-Check that SOMS (2D) and HPS (hpsmultidomain, torch, GL faces via c12 = 0) use matching
+Check that SOMS (2D, Gauss-Legendre interfaces) and HPS (hpsmultidomain, torch,
+Chebyshev interfaces: no mixed term, so interpolate=False) use matching
 discretizations, from the objects they actually build (not from formulas):
 
-  (1) interfaces: p Gauss-Legendre nodes per box edge, in both methods, at the
-      same points (compared with numpy's leggauss mapped to each edge);
+  (1) interfaces: p nodes per box edge in both methods -- SOMS at the Gauss-Legendre
+      points (numpy's leggauss mapped to each edge), HPS at the p interior nodes of
+      the (p+2)-point Chebyshev grid of the edge, which are exactly the interior
+      nodes of the SOMS domino grid in its short direction;
   (2) HPS leaves: (p+2) x (p+2) Chebyshev (with endpoints) nodes;
   (3) SOMS dominoes: (p+2) x [p_fac (p+2)] Chebyshev nodes, [.] = round to the
       nearest odd integer, with the interface on a grid line;
@@ -84,7 +87,12 @@ def edge_nodes(XY, nbx, nby, hx, hy):
     return {k: np.sort(v) if k != ('none',) else v for k, v in out.items()}
 
 
-def check_edges(name, XY, p, nbx, nby, hx, hy, interior_only):
+def cheb_int(p, a, b):
+    """the p interior nodes of the (p+2)-point Chebyshev-with-endpoints grid of [a, b]"""
+    return cheb(p + 2, a, b)[1:-1]
+
+
+def check_edges(name, XY, p, nbx, nby, hx, hy, interior_only, nodes=gl):
     E = edge_nodes(XY, nbx, nby, hx, hy)
     check(('none',) not in E, f"{name}: every skeleton node lies on a box edge")
     E.pop(('none',), None)
@@ -95,9 +103,11 @@ def check_edges(name, XY, p, nbx, nby, hx, hy, interior_only):
     check(counts == [p], f"{name}: nodes per edge = {counts} (expected [{p}])")
     err = 0.
     for (kind, i, j), v in E.items():
-        ref = gl(p, j * hy, (j + 1) * hy) if kind == 'v' else gl(p, i * hx, (i + 1) * hx)
+        ref = nodes(p, j * hy, (j + 1) * hy) if kind == 'v' else nodes(p, i * hx, (i + 1) * hx)
         err = max(err, np.max(np.abs(v - ref)))
-    check(err < TOL, f"{name}: nodes = Gauss-Legendre on each edge (max dev {err:.1e})")
+    what = "Gauss-Legendre" if nodes is gl else "interior Chebyshev of the (p+2)-point grid"
+    check(err < TOL, f"{name}: nodes = {what} on each edge (max dev {err:.1e})")
+    return E
 
 
 for p in args.p:
@@ -106,18 +116,17 @@ for p in args.p:
     print(f"\n===== p = {p}, {nbx} x {nby} boxes on [0,{Lx}] x [0,{Ly}] (hx = {hx:g}, hy = {hy:g})")
 
     # ------------------------------------------------------------------ HPS
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
-                         c=hps_pdo.const(-4.))
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c=hps_pdo.const(-4.))
     H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [Lx, Ly]])), pdo, 2.,
                       np.array([hx / 2, hy / 2]), p=p + 2, d=2)
     H.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)
     print("HPS")
-    check(H.hps.interpolate, "HPS: Gauss-Legendre interface path active (c12 = 0)")
+    check(not H.hps.interpolate, "HPS: Chebyshev interface path active (interpolate=False)")
     check(list(np.atleast_1d(H.hps.q)) == [p, p], f"HPS: q = {list(np.atleast_1d(H.hps.q))} (expected [{p}, {p}])")
     XY_hi = H.hps.xx_ext[H.hps.I_copy1].numpy()
     XY_all = H.XX_active.numpy()
-    check_edges("HPS interior skeleton (rows of Aii)", XY_hi, p, nbx, nby, hx, hy, True)
-    check_edges("HPS full skeleton", XY_all, p, nbx, nby, hx, hy, False)
+    E_hps = check_edges("HPS interior skeleton (rows of Aii)", XY_hi, p, nbx, nby, hx, hy, True, cheb_int)
+    check_edges("HPS full skeleton", XY_all, p, nbx, nby, hx, hy, False, cheb_int)
     check(H.A_CC.shape == (len(XY_hi), len(XY_hi)), f"HPS: Aii is {H.A_CC.shape}")
     G = H.hps.grid_xx.numpy()                                  # (nboxes, npts, 2)
     check(G.shape[0] == nbx * nby and G.shape[1] == (p + 2) ** 2,
@@ -158,6 +167,16 @@ for p in args.p:
             c = (ux if d == 0 else uy)
             h = hx if d == 0 else hy
             check(np.any(np.abs(c - h) < TOL), f"SOMS dir {d}: interface x_{d} = h is a grid line")
+            # HPS interface nodes = interior nodes of the SOMS domino short-direction grid
+            short = (uy if d == 0 else ux)[1:-1]
+            kind, step = ('v', hy) if d == 0 else ('h', hx)
+            dev = max(np.max(np.abs((v - (k[2] if kind == 'v' else k[1]) * step) - short))
+                      for k, v in E_hps.items() if k[0] == kind and len(v) == len(short))
+            nmatch = sum(1 for k, v in E_hps.items() if k[0] == kind and len(v) == len(short))
+            nkind = sum(1 for k in E_hps if k[0] == kind)
+            check(nmatch == nkind and dev < TOL,
+                  f"SOMS dir {d}: HPS {'vertical' if d == 0 else 'horizontal'} edge nodes = interior "
+                  f"nodes of the domino short-direction grid ({nmatch}/{nkind} edges, max dev {dev:.1e})")
             check(loc['B'].shape == (len(loc['X']), 6 * p) and loc['P'].shape == (p, p + 2),
                   f"SOMS dir {d}: lift E^+ {loc['B'].shape} (N x 6p), I_c {loc['P'].shape} (p x p+2)")
         # volume grids (box reconstruction) vs HPS leaf grids
@@ -168,11 +187,9 @@ for p in args.p:
         check(same and XV.shape[0] == G.shape[0] * G.shape[1],
               f"SOMS volume grid ({XV.shape[0]} pts) = HPS leaf grids ({G.shape[0]*G.shape[1]} pts)")
 
-    # same interior skeleton points in both methods
-    s1 = np.unique(np.round(XY[Ii], 11), axis=0)
-    s2 = np.unique(np.round(XY_hi, 11), axis=0)
-    check(s1.shape == s2.shape and np.array_equal(s1, s2),
-          f"SOMS and HPS interior skeletons are the same {s1.shape[0]} points")
+    # same number of interior skeleton DOFs (points differ: Gauss-Legendre vs Chebyshev)
+    check(len(Ii) == len(XY_hi),
+          f"SOMS and HPS have the same number of interior skeleton DOFs ({len(Ii)} vs {len(XY_hi)})")
 
 print("\n" + ("ALL CHECKS PASSED" if nfail == 0 else f"{nfail} CHECK(S) FAILED"))
 sys.exit(1 if nfail else 0)
