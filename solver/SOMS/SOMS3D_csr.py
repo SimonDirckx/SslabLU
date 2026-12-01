@@ -1316,11 +1316,11 @@ def construct_SOMS_sparse(nxy, nyz, nxz, md_vec, b_vec, n_dofs, tiling,
 
     sii_data    = np.empty(sii_nnz_max, dtype=np.float64)
     sii_indices = np.empty(sii_nnz_max, dtype=np.int32)
-    sii_indptr  = np.zeros(n_ii + 1, dtype=np.int32)
+    sii_indptr  = np.zeros(n_ii + 1, dtype=np.int64)   # nnz may exceed 2^31
 
     sib_data    = np.empty(sib_nnz_max, dtype=np.float64)
     sib_indices = np.empty(sib_nnz_max, dtype=np.int32)
-    sib_indptr  = np.zeros(n_ii + 1, dtype=np.int32)
+    sib_indptr  = np.zeros(n_ii + 1, dtype=np.int64)   # nnz may exceed 2^31
 
     sii_nnz = 0
     sib_nnz = 0
