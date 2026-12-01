@@ -12,7 +12,7 @@ Both use nb^3 boxes / leaves with p x p Gauss-Legendre nodes per box face, so th
 skeletons coincide and the errors are measured on the same points.
 
     SOMS : Sii u_i = -Sib g      domino grid (p + c)^2 x [p_fac (p + c)], c = --p-cheb-const
-    HPS  : Aii u_i = -Aix g      leaf grid (p + 2)^3, use_gl=True
+    HPS  : Aii u_i = -Aix g      leaf grid (p + 2)^3, GL faces (c12 = 0)
 
 Only skeleton errors are reported (no 3D box reconstruction for SOMS).
 
@@ -144,10 +144,11 @@ del ctx
 # HPS (hpsmultidomain, torch leaf DtNs, Gauss-Legendre faces)
 # ---------------------------------------------------------------------------
 pdo = hps_pdo.PDO_3d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c33=hps_pdo.const(1.),
+                     c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
                      c=hps_pdo.const(-kh**2))
 tic = time.time()
 H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0., 0.], [1., 1., 1.]])), pdo, kh,
-                  np.array([0.5 / nb] * 3), p=p + 2, d=3, use_gl=True)
+                  np.array([0.5 / nb] * 3), p=p + 2, d=3)
 H.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)
 t_build = time.time() - tic
 Aii, Aix = H.A_CC.tocsr(), H.A_CX.tocsr()

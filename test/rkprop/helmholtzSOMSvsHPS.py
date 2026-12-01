@@ -204,13 +204,14 @@ results['SOMS']['err_vol'] = errors(UV_s, u_exact(XV_s))
 # assembly in scipy; the factorization is done below with MUMPS.
 # ---------------------------------------------------------------------------
 if args.vc:
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.),
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
                          c=lambda xx: -kh**2 * (1 + 0.1 * rho_torch(xx)))
 else:
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c=hps_pdo.const(-kh**2))
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
+                         c=hps_pdo.const(-kh**2))
 tic = time.time()
 H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
-                  np.array([0.5 / nb, 0.5 / nb]), p=p + 2, d=2, use_gl=True)
+                  np.array([0.5 / nb, 0.5 / nb]), p=p + 2, d=2)
 H.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)
 t_build = time.time() - tic
 Aii, Aix = H.A_CC.tocsr(), H.A_CX.tocsr()

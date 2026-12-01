@@ -1,5 +1,5 @@
 """
-Check that SOMS (2D) and HPS (hpsmultidomain, torch, use_gl=True) use matching
+Check that SOMS (2D) and HPS (hpsmultidomain, torch, GL faces via c12 = 0) use matching
 discretizations, from the objects they actually build (not from formulas):
 
   (1) interfaces: p Gauss-Legendre nodes per box edge, in both methods, at the
@@ -106,12 +106,13 @@ for p in args.p:
     print(f"\n===== p = {p}, {nbx} x {nby} boxes on [0,{Lx}] x [0,{Ly}] (hx = {hx:g}, hy = {hy:g})")
 
     # ------------------------------------------------------------------ HPS
-    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c=hps_pdo.const(-4.))
+    pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
+                         c=hps_pdo.const(-4.))
     H = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [Lx, Ly]])), pdo, 2.,
-                      np.array([hx / 2, hy / 2]), p=p + 2, d=2, use_gl=True)
+                      np.array([hx / 2, hy / 2]), p=p + 2, d=2)
     H.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)
     print("HPS")
-    check(H.hps.interpolate, "HPS: Gauss-Legendre interface path active (use_gl)")
+    check(H.hps.interpolate, "HPS: Gauss-Legendre interface path active (c12 = 0)")
     check(list(np.atleast_1d(H.hps.q)) == [p, p], f"HPS: q = {list(np.atleast_1d(H.hps.q))} (expected [{p}, {p}])")
     XY_hi = H.hps.xx_ext[H.hps.I_copy1].numpy()
     XY_all = H.XX_active.numpy()
