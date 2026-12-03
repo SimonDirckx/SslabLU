@@ -8,8 +8,13 @@ against the analytical solution.
 
 Reported per method: build / solve time, relative residual of the solve (one
 sparse mat-vec), relative l2 and max errors on the interior skeleton.  Also
-checks that nd_core reproduces the 2D hierarchy of HSOMS2D_csr and that both
-methods use the same skeleton DOFs and top-level separator.
+checks that nd_core reproduces the 2D hierarchy of HSOMS2D_csr, and that both
+methods use the same faces, the same number of nodes per face, the same
+top-level separator and the same skeleton points.
+
+HPS uses Gauss-Legendre faces (c12 = 0); the leaf order is chosen by
+HHPS3D_csr.gauss_face_driver so that each face carries p x p Gauss nodes, as
+in SOMS (p + 1 on jlk9/periodic-2d-case, p + 2 on older hpsmultidomain).
 
 Factorization backend: torch (block-sparse dense kernels, default; --device
 cuda for a GPU) or scipy; --compare-scipy also runs the scipy backend and
@@ -35,7 +40,7 @@ import torch
 
 from solver.SOMS import nd_core
 from solver.SOMS.HSOMS3D_csr import HSOMS3D
-from solver.SOMS.HHPS3D_csr import HHPS3D_from_domain
+from solver.SOMS.HHPS3D_csr import HHPS3D_from_domain, gauss_face_driver
 from solver.SOMS.SOMS3D_csr import SOMS_solver_sparse, grid_counts
 import solver.SOMS.SOMS2D_csr as soms2d
 import solver.SOMS.HSOMS2D_csr as hsoms2d
@@ -78,7 +83,7 @@ print(f"3D Helmholtz kh = {kh:g}, {nb}^3 boxes, p = {p} "
       f"(~{p*nb/(kh/(2*np.pi)):.1f} skeleton pts / wavelength)")
 pc_, nl_ = grid_counts(p, args.p_cheb_const, args.p_factor)
 print(f"SOMS domino grid {pc_} x {pc_} x {nl_} (over 2 boxes), "
-      f"{'face-averaged' if args.face_avg else 'joint E^+'} lift; HPS leaf grid {p + 2}^3")
+      f"{'face-averaged' if args.face_avg else 'joint E^+'} lift; HPS {p} x {p} Gauss faces (c12 = 0)")
 print(f"backend {args.backend}" + (f" on {args.device}" if args.backend == 'torch' else "")
       + (f", torch threads {torch.get_num_threads()}" if args.backend == 'torch' else ""))
 print("=" * 72)
@@ -160,8 +165,10 @@ pdo = hps_pdo.PDO_3d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c33=hps_pdo.c
                      c12=hps_pdo.const(0.),  # c12 = 0: Gauss-Legendre faces
                      c=hps_pdo.const(-kh ** 2))
 tic = time.time()
-D = Domain_Driver(BoxGeometry(torch.tensor([[0., 0., 0.], [1., 1., 1.]])), pdo, kh,
-                  np.array([0.5 / nb] * 3), p=p + 2, d=3)
+D, p_hps = gauss_face_driver(
+    lambda ph: Domain_Driver(BoxGeometry(torch.tensor([[0., 0., 0.], [1., 1., 1.]])), pdo, kh,
+                             np.array([0.5 / nb] * 3), p=ph, d=3), p)
+print(f"HPS leaf grid {p_hps}^3 (order chosen for {p} x {p} Gauss nodes per face)", flush=True)
 D.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)   # assembly only
 t_asm = time.time() - tic
 XY_hi = D.XX_active[D.I_Ctot].numpy()
@@ -170,15 +177,23 @@ Hh = HHPS3D_from_domain(D, nb, nb, nb, backend=args.backend, device=args.device,
 uh = run("HHPS3D", Hh, D.A_CC.tocsr(), -(D.A_CX.tocsr() @ u_exact(XY_hb)), u_exact(XY_hi), t_asm,
          rebuild=lambda be: HHPS3D_from_domain(D, nb, nb, nb, backend=be))
 
-# ---- same DOFs and top separator? -------------------------------------------
+# ---- same faces, nodes per face, top separator, points? -----------------------
+def face_table(H):
+    cnt = np.bincount(H.face_of, minlength=len(H.faces))
+    return {tuple(int(v) for v in k): int(c) for k, c in zip(H.faces, cnt)}
+
+
+fs, fh = face_table(Hs), face_table(Hh)
+same_faces = fs.keys() == fh.keys()
+same_counts = same_faces and all(fs[k] == fh[k] for k in fs)
+top_faces = lambda H: {tuple(int(v) for v in H.faces[f]) for f in np.unique(H.face_of[H.top])}
+same_top = top_faces(Hs) == top_faces(Hh)
+ok &= bool(same_counts and same_top)
 key = lambda X: np.lexsort((np.round(X[:, 2], 11), np.round(X[:, 1], 11), np.round(X[:, 0], 11)))
 same = XY[Ii].shape == XY_hi.shape
 if same:
     ks, kh_ = key(XY[Ii]), key(XY_hi)
     same = np.allclose(XY[Ii][ks], XY_hi[kh_], atol=1e-11)
-same_top = same and np.allclose(np.sort(np.round(XY[Ii][Hs.top], 11), axis=0),
-                                np.sort(np.round(XY_hi[Hh.top], 11), axis=0))
-ok &= bool(same_top)
 
 # ---- report ----------------------------------------------------------------
 print()
@@ -188,7 +203,10 @@ for name, r in results.items():
     print(f"{name:8s}{r['n']:9d}{r['top']:9d}{r['nnz']:12d}{r['asm']:9.2f}{r['fac']:9.2f}"
           f"{r['sol']:10.3f}{r['res']:10.2e}{r['err'][0]:12.2e}{r['err'][1]:13.2e}")
 print()
-print(f"same skeleton DOFs: {same};  same top-level separator: {same_top}")
+per_face = lambda t: sorted(set(t.values()))
+print(f"faces: SOMS {len(fs)}, HPS {len(fh)}, same set: {same_faces};  nodes per face: "
+      f"SOMS {per_face(fs)}, HPS {per_face(fh)}, equal: {same_counts}")
+print(f"same top-level separator (faces): {same_top};  same skeleton points: {same}")
 if same:
     print(f"|u_HSOMS - u_HHPS| / |u_HHPS| on the skeleton = "
           f"{np.linalg.norm(us[ks] - uh[kh_]) / np.linalg.norm(uh):.2e}")

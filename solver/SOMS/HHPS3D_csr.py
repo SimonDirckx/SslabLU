@@ -1,6 +1,6 @@
 """
 HHPS in 3D: ordinary block nested dissection of the sparse 3D HPS skeleton
-system (hpsmultidomain A_CC, Gauss-Legendre faces only), the 3D analogue of
+system (hpsmultidomain A_CC, Gauss-Legendre faces via c12 = 0), the 3D analogue of
 HHPS2D_csr, with the same box hierarchy as HSOMS3D_csr.
 
     A u = b,        u = skeleton values on the interior box faces.
@@ -25,8 +25,10 @@ import numpy as np
 
 try:
     from .nd_core import BlockND, dof_hierarchy
+    from .HHPS2D_csr import gauss_face_driver, _check_dirichlet_only
 except ImportError:              # imported as a top-level module
     from nd_core import BlockND, dof_hierarchy
+    from HHPS2D_csr import gauss_face_driver, _check_dirichlet_only
 
 
 def HHPS3D(A, XY, nbx, nby, nbz, box=(0., 0., 0., 1., 1., 1.), first=0, backend='torch',
@@ -61,10 +63,12 @@ def HHPS3D(A, XY, nbx, nby, nbz, box=(0., 0., 0., 1., 1., 1.), first=0, backend=
 
 def HHPS3D_from_domain(D, nbx, nby, nbz, first=0, backend='torch', device='cpu', dbg=0):
     """
-    HHPS3D for a built 3D hpsmultidomain Domain_Driver D with Gauss-Legendre
-    faces.  Factors D.A_CC; the unknowns are D.XX_active[D.I_Ctot].
+    HHPS3D for a built 3D hpsmultidomain Domain_Driver D (Dirichlet, faces
+    without edge / corner nodes: Gauss-Legendre via c12 = 0, see
+    gauss_face_driver, or drop-corner Chebyshev).  Factors D.A_CC; the unknowns are D.XX_active[D.I_Ctot].
     Dirichlet solve:  u_C = H.solve(-D.A_CX @ g(D.XX_active[D.I_Xtot])).
     """
+    _check_dirichlet_only(D)
     XX = np.asarray(D.XX_active)
     lo, hi = XX.min(axis=0), XX.max(axis=0)
     return HHPS3D(D.A_CC, np.asarray(D.XX_active[D.I_Ctot]), nbx, nby, nbz,

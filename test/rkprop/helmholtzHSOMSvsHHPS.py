@@ -14,8 +14,10 @@ same points.  Both factorizations use the same box hierarchy (x first) and end
 with the same top-level separator.
 
     HSOMS : Sii u_i = -Sib g      SOMS2D_csr, factored by HSOMS2D
-    HHPS  : Aii u_i = -Aix g      hpsmultidomain (leaf grid (p + 2)^2, GL faces),
-                                  factored by HHPS2D
+    HHPS  : Aii u_i = -Aix g      hpsmultidomain (GL faces via c12 = 0, leaf order
+                                  chosen by gauss_face_driver for p GL nodes per
+                                  edge: p + 1 on jlk9/periodic-2d-case), factored by
+                                  HHPS2D
 
 Only skeleton errors are reported.
 
@@ -35,7 +37,7 @@ import torch
 
 import solver.SOMS.SOMS2D_csr as soms2d
 from solver.SOMS.HSOMS2D_csr import HSOMS2D
-from solver.SOMS.HHPS2D_csr import HHPS_from_domain
+from solver.SOMS.HHPS2D_csr import HHPS_from_domain, gauss_face_driver
 from solver.hpsmultidomain.hpsmultidomain.domain_driver import Domain_Driver
 from solver.hpsmultidomain.hpsmultidomain.geom import BoxGeometry
 import solver.hpsmultidomain.hpsmultidomain.pdo as hps_pdo
@@ -120,11 +122,12 @@ print(f"HSOMS ({'unweighted' if args.unweighted else 'weighted'} lift) done")
 # HHPS (hpsmultidomain, torch leaf DtNs, Gauss-Legendre faces)
 # ---------------------------------------------------------------------------
 pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.),
-                     c12=hps_pdo.const(0.),  # c12 = 0 forces hpsmultidomain onto Gauss-Legendre faces (q = p - 2)
+                     c12=hps_pdo.const(0.),  # c12 = 0: Gauss-Legendre faces (leaf order: gauss_face_driver)
                      c=hps_pdo.const(-kh**2))
 tic = time.time()
-D = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
-                  np.array([0.5 / nb, 0.5 / nb]), p=p + 2, d=2)
+D, p_hps = gauss_face_driver(
+    lambda ph: Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
+                             np.array([0.5 / nb, 0.5 / nb]), p=ph, d=2), p)
 D.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)   # assembly only
 t_asm = time.time() - tic
 Aii, Aix = D.A_CC.tocsr(), D.A_CX.tocsr()
@@ -156,7 +159,12 @@ for name, r in results.items():
           f"{tot:10.2f}{r['err'][0]:12.2e}{r['err'][1]:13.2e}{r['res']:10.2e}")
 print()
 print(f"top-level separator: HSOMS {results['HSOMS']['top']}, HHPS {results['HHPS']['top']} DOFs")
+print(f"HPS leaf grid {p_hps}^2 with {p} Gauss nodes per edge; SOMS domino grid "
+      f"{soms2d.cheb_counts(p, args.p_factor)[0]} x {soms2d.cheb_counts(p, args.p_factor)[1]}")
 print(f"errors on the interior skeleton nodes ({'identical for both methods' if same else 'NOT identical'})")
+if not same:
+    print(f"WARNING: skeleton DOFs differ (SOMS {len(Ii_s)}, HPS {len(XY_hi)}): the two methods "
+          "are not discretized on the same nodes")
 if same:
     print(f"|u_HSOMS - u_HHPS| / |u_HHPS| on the skeleton = "
           f"{np.linalg.norm(ui[ks] - ui_h[kh_]) / np.linalg.norm(ui_h):.2e}")

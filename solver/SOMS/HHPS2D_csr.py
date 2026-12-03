@@ -214,14 +214,47 @@ class HHPS2D:
         return u.ravel() if vec else u
 
 
+def gauss_face_driver(make_driver, p):
+    """
+    Build an hpsmultidomain Domain_Driver whose leaves carry p Gauss-Legendre
+    nodes per face direction, i.e. the same skeleton nodes as SOMS with p.
+
+    make_driver(p_hps) must construct the Domain_Driver with leaf Chebyshev
+    order p_hps and a PDO that sets c12 (= 0), which selects Gauss-Legendre
+    faces.  The number of Gauss nodes per face direction depends on the
+    hpsmultidomain version: q = p_hps - 1 on jlk9/periodic-2d-case and later,
+    q = p_hps - 2 before.  p_hps is chosen so that q = p.
+
+    Returns (D, p_hps).  D is constructed but not built.
+    """
+    for p_hps in (p + 1, p + 2):
+        D = make_driver(p_hps)
+        if not getattr(D.hps, 'interpolate', False):
+            raise ValueError("Domain_Driver did not select Gauss-Legendre faces: the PDO must set "
+                             "c12 (= 0), and boundary_nodes must not be 'chebyshev'")
+        q = np.atleast_1d(np.asarray(D.hps.q))
+        if np.all(q == p):
+            return D, p_hps
+    raise RuntimeError(f"no leaf order gives {p} Gauss-Legendre nodes per face direction "
+                       f"(last tried p_hps = {p_hps}: q = {q})")
+
+
+def _check_dirichlet_only(D):
+    if getattr(D, 'has_neumann', False):
+        raise NotImplementedError("Neumann faces add unknowns to A_CC that XX_active[I_Ctot] does not "
+                                  "describe; HHPS supports Dirichlet problems only")
+
+
 def HHPS_from_domain(D, nbx, nby, xfirst=True, dbg=0, backend='torch', device='cpu'):
     """
-    HHPS2D for a built hpsmultidomain Domain_Driver D (2D, Gauss-Legendre
-    interfaces), e.g.  D.build(sparse_assembly='reduced_cpu', ...).
+    HHPS2D for a built hpsmultidomain Domain_Driver D (2D, Dirichlet, faces
+    without corner nodes: Gauss-Legendre via c12 = 0, see gauss_face_driver,
+    or drop-corner Chebyshev), e.g.  D.build(sparse_assembly='reduced_cpu', ...).
     Factors D.A_CC; the unknowns are D.XX_active[D.I_Ctot].
 
     Returns H; the Dirichlet solve is  u_C = H.solve(-D.A_CX @ g(D.XX_active[D.I_Xtot])).
     """
+    _check_dirichlet_only(D)
     XY = np.asarray(D.XX_active[D.I_Ctot])
     lo = np.asarray(D.XX_active).min(axis=0)
     hi = np.asarray(D.XX_active).max(axis=0)

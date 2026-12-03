@@ -4,7 +4,8 @@ sparse solve of the same system, and HSOMS2D on the matching SOMS system.
 
     (Delta + kh^2) u = 0 on [0,1]^2, u = g on the boundary, exact solution a
     plane wave.  HPS as in helmholtzSOMSvsHPS.py: hpsmultidomain, nb x nb
-    leaves, p Gauss-Legendre nodes per leaf edge (leaf Chebyshev order p + 2).
+    leaves, p Gauss-Legendre nodes per leaf edge (c12 = 0; leaf Chebyshev order
+    chosen by gauss_face_driver: p + 1 on jlk9/periodic-2d-case).
 
 Run:  python test/rkprop/HHPS2Dtest.py [--nb 16 --p 8 --kh 20]
 """
@@ -20,7 +21,7 @@ import numpy as np
 import scipy.sparse.linalg as spla
 import torch
 
-from solver.SOMS.HHPS2D_csr import HHPS_from_domain
+from solver.SOMS.HHPS2D_csr import HHPS_from_domain, gauss_face_driver
 from solver.SOMS.HSOMS2D_csr import HSOMS_solver
 from solver.hpsmultidomain.hpsmultidomain.domain_driver import Domain_Driver
 from solver.hpsmultidomain.hpsmultidomain.geom import BoxGeometry
@@ -41,8 +42,10 @@ err = lambda u, ue: np.linalg.norm(u - ue) / np.linalg.norm(ue)
 # ---- HPS ------------------------------------------------------------------
 pdo = hps_pdo.PDO_2d(c11=hps_pdo.const(1.), c22=hps_pdo.const(1.), c12=hps_pdo.const(0.),  # c12 = 0: Gauss-Legendre faces
                      c=hps_pdo.const(-kh ** 2))
-D = Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
-                  np.array([0.5 / nb, 0.5 / nb]), p=p + 2, d=2)
+D, p_hps = gauss_face_driver(
+    lambda ph: Domain_Driver(BoxGeometry(torch.tensor([[0., 0.], [1., 1.]])), pdo, kh,
+                             np.array([0.5 / nb, 0.5 / nb]), p=ph, d=2), p)
+print(f"HPS leaf grid {p_hps}^2, {p} Gauss nodes per edge")
 D.build(sparse_assembly='reduced_cpu', solver_type='MUMPS', verbose=False)
 Aii, Aix = D.A_CC.tocsr(), D.A_CX.tocsr()
 XY_hi = np.asarray(D.XX_active[D.I_Ctot])
