@@ -25,6 +25,11 @@ nodes across the merge, default 2 = HPS-matched), --p-factor (default sqrt 2),
 face-averaged lift (default; --no-face-avg = joint E^+).  The original SOMS3D
 set-up is --p-cheb-const 0 --no-face-avg.
 
+Solve-time diagnostics: --threads N (torch + BLAS / OpenMP pools), --gc
+on|freeze|off, --repeat-solve R (R timed solves per method, median in the
+table); the thread pools of the process are printed at start and before each
+method's solves.
+
 Run:  python test/rkprop/HND3Dtest.py [--nb 4 --p 6 --kh 10 --p-cheb-const 2]
 """
 
@@ -35,8 +40,25 @@ import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 
+# --threads must take effect before numpy / scipy / torch create their thread
+# pools, so it is read from sys.argv here, ahead of argparse.
+_THREADS = None
+for _i, _a in enumerate(sys.argv):
+    if _a == '--threads' and _i + 1 < len(sys.argv):
+        _THREADS = sys.argv[_i + 1]
+    elif _a.startswith('--threads='):
+        _THREADS = _a.split('=', 1)[1]
+if _THREADS is not None:
+    for _v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+        os.environ[_v] = str(_THREADS)
+
+import gc
 import numpy as np
 import torch
+try:
+    import threadpoolctl
+except ImportError:
+    threadpoolctl = None
 
 from solver.SOMS import nd_core
 from solver.SOMS.HSOMS3D_csr import HSOMS3D
@@ -79,12 +101,58 @@ parser.add_argument("--value-check", action="store_true",
                          "backend; with --profile-solve also of the solve vectors)")
 parser.add_argument("--flush-denormal", action="store_true",
                     help="torch.set_flush_denormal(True): subnormal numbers are flushed to zero")
+parser.add_argument("--threads", type=int, default=None,
+                    help="threads for torch and for the BLAS / OpenMP pools of numpy, scipy, "
+                         "PETSc (sets OMP/MKL/OPENBLAS_NUM_THREADS before they load; default: "
+                         "leave everything as is)")
+parser.add_argument("--gc", choices=["on", "freeze", "off"], default="on",
+                    help="Python garbage collector during the solves: on (default), freeze "
+                         "(gc.freeze() after each factorization) or off (disabled around the solves)")
+parser.add_argument("--repeat-solve", type=int, default=1,
+                    help="number of timed solves per method; each time is printed and the "
+                         "median is reported in the table")
 parser.add_argument("--compare-scipy", action="store_true",
                     help="also factor with the scipy backend and report the difference "
                          "(small cases only)")
 args = parser.parse_args()
 kh, p, nb = args.kh, args.p, args.nb
 ok = True
+_tp_limit = None
+if args.threads is not None:
+    torch.set_num_threads(args.threads)
+    if threadpoolctl is not None:
+        _tp_limit = threadpoolctl.threadpool_limits(limits=args.threads)   # keep the object alive
+
+
+def thread_report(label):
+    """Thread pools of this process: torch, the loaded BLAS / OpenMP libraries
+    (threadpoolctl, if installed), the relevant environment variables and the
+    kernel's automatic NUMA balancing."""
+    print(f"--- threads ({label}) ---")
+    print(f"torch: intra-op threads {torch.get_num_threads()}, inter-op threads "
+          f"{torch.get_num_interop_threads()}")
+    for line in torch.__config__.parallel_info().splitlines():
+        if any(k in line for k in ("ATen parallel backend", "OpenMP", "MKL", "Intel")):
+            print("  " + line.strip())
+    env = {v: os.environ.get(v) for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS',
+                                          'OPENBLAS_NUM_THREADS', 'OMP_WAIT_POLICY',
+                                          'KMP_BLOCKTIME', 'OMP_PROC_BIND', 'OMP_PLACES')}
+    print("env: " + (", ".join(f"{k}={v}" for k, v in env.items() if v is not None) or "(none set)"))
+    try:
+        with open('/proc/sys/kernel/numa_balancing') as fh:
+            print(f"kernel.numa_balancing = {fh.read().strip()}")
+    except OSError:
+        pass
+    if threadpoolctl is None:
+        print("threadpoolctl not installed: BLAS / OpenMP pools of numpy and scipy not listed "
+              "(pip install threadpoolctl)")
+    else:
+        for lib in threadpoolctl.threadpool_info():
+            print(f"  {lib.get('user_api', '?'):8s} {lib.get('internal_api', '?'):10s} "
+                  f"threads {lib.get('num_threads', '?'):>3}  {lib.get('version', '')}  "
+                  f"{lib.get('filepath', '')}")
+    print("-" * 24, flush=True)
+
 if args.flush_denormal:
     print(f"torch.set_flush_denormal(True): {'enabled' if torch.set_flush_denormal(True) else 'NOT supported on this CPU'}")
 
@@ -96,7 +164,10 @@ print(f"SOMS domino grid {pc_} x {pc_} x {nl_} (over 2 boxes), "
       f"{'face-averaged' if args.face_avg else 'joint E^+'} lift; HPS {p} x {p} Gauss faces (c12 = 0)")
 print(f"backend {args.backend}" + (f" on {args.device}" if args.backend == 'torch' else "")
       + (f", torch threads {torch.get_num_threads()}" if args.backend == 'torch' else ""))
+print(f"diagnostics: threads {args.threads if args.threads is not None else 'default'}, "
+      f"gc {args.gc}, {args.repeat_solve} timed solve(s) per method")
 print("=" * 72)
+thread_report("start")
 
 # ---- 2D consistency of the shared hierarchy --------------------------------
 _, _, _, edges = soms2d.global_dofs(8, 8, 3, 3, 1., 1.)
@@ -136,7 +207,22 @@ results = {}
 
 def run(name, H, A, rhs, ue, t_asm, rebuild=None):
     global ok
-    tic = time.time(); u = H.solve(rhs); t_sol = time.time() - tic
+    thread_report(f"before the {name} solves")   # pools that loaded lazily are listed now
+    if args.gc == 'freeze':
+        gc.collect()
+        gc.freeze()                               # factor objects no longer traversed by gc
+    if args.gc == 'off':
+        gc.disable()
+    times = []
+    for _ in range(max(1, args.repeat_solve)):
+        tic = time.time(); u_k = H.solve(rhs); times.append(time.time() - tic)
+        if len(times) == 1:
+            u = u_k
+    if args.gc == 'off':
+        gc.enable()
+    t_sol = float(np.median(times))
+    print(f"{name} solve times [s]: " + ", ".join(f"{t:.3f}" for t in times)
+          + (f"  (median {t_sol:.3f})" if len(times) > 1 else ""), flush=True)
     res = np.linalg.norm(A @ u - rhs) / np.linalg.norm(rhs)
     ok &= res < 1e-8
     if args.value_check and args.backend == 'torch':
