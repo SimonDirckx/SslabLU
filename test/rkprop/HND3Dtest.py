@@ -81,6 +81,9 @@ parser.add_argument("--profile-solve", action="store_true",
 parser.add_argument("--repeat-solve", type=int, default=1,
                     help="number of timed solves per method; each time is printed and the "
                          "median is reported in the table")
+parser.add_argument("--expl-inverse", action="store_true",
+                    help="HSOMS solve applies D^-1 as stored explicit inverses (torch.bmm) "
+                         "instead of LU triangular solves")
 parser.add_argument("--compare-scipy", action="store_true",
                     help="also factor with the scipy backend and report the difference "
                          "(small cases only)")
@@ -172,7 +175,8 @@ Sii, Sib, _, XY, Ii, Ib = SOMS_solver_sparse(p, p, p, nb, nb, nb,
                                              weighted=not args.unweighted,
                                              face_avg=args.face_avg, dbg=args.dbg)
 t_asm = time.time() - tic
-Hs = HSOMS3D(Sii, XY[Ii], nb, nb, nb, backend=args.backend, device=args.device, dbg=args.dbg)
+Hs = HSOMS3D(Sii, XY[Ii], nb, nb, nb, backend=args.backend, device=args.device, dbg=args.dbg,
+             expl_inverse=args.expl_inverse)
 us = run("HSOMS3D", Hs, Sii, -(Sib @ u_exact(XY[Ib])), u_exact(XY[Ii]), t_asm,
          rebuild=lambda be: HSOMS3D(Sii, XY[Ii], nb, nb, nb, backend=be))
 del Hs.stages                                    # free the factors before the HPS run

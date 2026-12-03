@@ -128,6 +128,8 @@ class HSOMS2D:
     backend    : 'torch' (block-sparse dense kernels, nd_torch; default) or
                  'scipy' (the sparse implementation below).
     device     : torch device for backend='torch'.
+    expl_inverse : torch backend: apply D^{-1} in the solve as stored explicit
+                 inverses (faster, less stable near resonances; default False).
     dbg        : > 0 prints per-stage statistics and checks the identity
                  diagonals (S_ee = I, and S^(L-1) = I at the top).
 
@@ -135,7 +137,7 @@ class HSOMS2D:
     """
 
     def __init__(self, Sii, nbx, nby, px, py, Lx=1., Ly=1., xfirst=True,
-                 keep_systems=False, dbg=0, backend='torch', device='cpu'):
+                 keep_systems=False, dbg=0, backend='torch', device='cpu', expl_inverse=False):
         tic0 = time.time()
         _, _, _, edges = soms2d.global_dofs(nbx, nby, px, py, Lx, Ly)
         ied = [e for e in edges if not e[5]]
@@ -155,7 +157,8 @@ class HSOMS2D:
             except ImportError:
                 from nd_torch import NormalizedNDTorch
             self._impl = NormalizedNDTorch(Sii, self.first[dof_edge], self.iface[:, dof_edge],
-                                           self.L, device=device, dbg=dbg, name="HSOMS2D")
+                                           self.L, device=device, dbg=dbg, name="HSOMS2D",
+                                           expl_inverse=expl_inverse)
             self.top, self.stages, self.stats = self._impl.top, self._impl.stages, self._impl.stats
             self.systems = None
             self.t_build = time.time() - tic0
@@ -271,7 +274,7 @@ class HSOMS2D:
 # ---------------------------------------------------------------------------
 
 def HSOMS_solver(px, py, nbx, nby, Lx=1., Ly=1., xfirst=True, keep_systems=False,
-                 dbg=0, backend='torch', device='cpu', **soms_kwargs):
+                 dbg=0, backend='torch', device='cpu', expl_inverse=False, **soms_kwargs):
     """
     Assemble the 2D SOMS system (SOMS2D_csr.SOMS_solver_sparse; soms_kwargs
     are passed on: coeffs, ct_pde, forcing, weighted, p_factor, device, chunk)
@@ -282,5 +285,6 @@ def HSOMS_solver(px, py, nbx, nby, Lx=1., Ly=1., xfirst=True, keep_systems=False
     Sii, Sib, ftild, XYtot, Ii, Ib = soms2d.SOMS_solver_sparse(
         px, py, nbx, nby, Lx, Ly, dbg=dbg, **soms_kwargs)
     H = HSOMS2D(Sii, nbx, nby, px, py, Lx, Ly, xfirst=xfirst,
-                keep_systems=keep_systems, dbg=dbg, backend=backend, device=device)
+                keep_systems=keep_systems, dbg=dbg, backend=backend, device=device,
+                expl_inverse=expl_inverse)
     return H, Sib, ftild, XYtot, Ii, Ib

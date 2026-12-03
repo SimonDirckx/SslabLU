@@ -33,7 +33,7 @@ except ImportError:              # imported as a top-level module
 
 
 def HSOMS3D(Sii, XY, nbx, nby, nbz, lengths=(1., 1., 1.), first=0, backend='torch',
-            device='cpu', keep_systems=False, dbg=0):
+            device='cpu', keep_systems=False, dbg=0, expl_inverse=False):
     """
     Factor the 3D SOMS system by normalized nested dissection.
 
@@ -45,6 +45,8 @@ def HSOMS3D(Sii, XY, nbx, nby, nbz, lengths=(1., 1., 1.), first=0, backend='torc
                default) or 'scipy' (nd_core.NormalizedND).
     device   : torch device for backend='torch' ('cpu', 'cuda', ...).
     keep_systems : keep S^(k) of every stage (scipy backend only).
+    expl_inverse : torch backend: apply D^{-1} in the solve as stored explicit
+               inverses (faster, less stable near resonances; default False).
 
     Returns the factorization H;  u_i = H.solve(rhs).
     """
@@ -57,7 +59,7 @@ def HSOMS3D(Sii, XY, nbx, nby, nbz, lengths=(1., 1., 1.), first=0, backend='torc
         except ImportError:
             from nd_torch import NormalizedNDTorch
         H = NormalizedNDTorch(Sii, dof_first, dof_iface, L, device=device, dbg=dbg,
-                              name="HSOMS3D")
+                              name="HSOMS3D", expl_inverse=expl_inverse)
     elif backend == 'scipy':
         H = NormalizedND(Sii, dof_first, dof_iface, L, keep_systems=keep_systems,
                          dbg=dbg, name="HSOMS3D")
@@ -68,7 +70,8 @@ def HSOMS3D(Sii, XY, nbx, nby, nbz, lengths=(1., 1., 1.), first=0, backend='torc
 
 
 def HSOMS3D_solver(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1., first=0,
-                   backend='torch', device='cpu', keep_systems=False, dbg=0, **soms_kwargs):
+                   backend='torch', device='cpu', keep_systems=False, dbg=0,
+                   expl_inverse=False, **soms_kwargs):
     """
     Assemble the 3D SOMS system (SOMS3D_csr.SOMS_solver_sparse; soms_kwargs
     passed on: coeffs, ct_pde, forcing, p_cheb_const, p_factor, weighted) and
@@ -79,5 +82,5 @@ def HSOMS3D_solver(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1., first=0,
     Sii, Sib, ftild, XYtot, Ii, Ib = soms3d.SOMS_solver_sparse(
         px, py, pz, nbx, nby, nbz, Lx, Ly, Lz, dbg=dbg, **soms_kwargs)
     H = HSOMS3D(Sii, XYtot[Ii], nbx, nby, nbz, (Lx, Ly, Lz), first=first, backend=backend,
-                device=device, keep_systems=keep_systems, dbg=dbg)
+                device=device, keep_systems=keep_systems, dbg=dbg, expl_inverse=expl_inverse)
     return H, Sib, ftild, XYtot, Ii, Ib

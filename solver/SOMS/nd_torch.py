@@ -183,6 +183,22 @@ def _stack_lus(items, dev):
     return res
 
 
+def _stack_inverses(items, dev):
+    """items: [(Dinv (s x s), idx (s,))].  Grouped by size into
+    [(Dinv_stack (B, s, s), idx (B, s))]."""
+    groups = defaultdict(list)
+    for Dinv, idx in items:
+        groups[Dinv.shape[0]].append((Dinv, idx))
+    return [(torch.stack([M for M, _ in g]),
+             torch.as_tensor(np.stack([i for _, i in g]), device=dev)) for g in groups.values()]
+
+
+def _apply_inverses(x, groups, cast):
+    """x[idx] <- Dinv @ x[idx] for every stacked group (explicit inverses)."""
+    for Ms, idx in groups:
+        x[idx] = torch.bmm(cast(Ms), x[idx])
+
+
 def _apply_matvecs(x, groups, cast):
     """x[out] -= M @ x[inp] for every stacked group (index_add_ accumulates)."""
     for Ms, out, inp in groups:
@@ -297,11 +313,19 @@ class NormalizedNDTorch(_TorchND):
     """
     Normalized nested dissection (see nd_core.NormalizedND) in torch.
     u = self.solve(b), b (n,) or (n, nrhs) numpy; returns numpy.
+
+    expl_inverse : False (default): the solve applies D^{-1} by triangular solves
+                   with the stored LU factors.  True: it stores D^{-1} explicitly
+                   (formed from the LU) and applies it with torch.bmm, which is
+                   faster but less stable when D is ill-conditioned (near
+                   resonances).  The factorization itself always uses the LU.
     """
 
-    def __init__(self, S, dof_first, dof_iface, L, device='cpu', dbg=0, name="NND-torch"):
+    def __init__(self, S, dof_first, dof_iface, L, device='cpu', dbg=0, name="NND-torch",
+                 expl_inverse=False):
         tic0 = time.time()
         self._setup(S, dof_first, L, device, name)
+        self.expl_inverse = expl_inverse
         dev, dt = self.dev, self.dt
         rows, dofs = _initial_rows(S, dof_iface[L], dev, dt, subtract_identity=True)
 
@@ -349,8 +373,13 @@ class NormalizedNDTorch(_TorchND):
                     rows[A] = dict(zip(Bs, torch.split(X, [panel[B].shape[1] for B in Bs], dim=1)))
                 else:
                     rows[A] = {}
-                norm.append((LU, piv, dofs[A]))
-            self.stages.append(dict(up=_stack_matvecs(up, dev), norm=_stack_lus(norm, dev),
+                if expl_inverse:                      # D^{-1} for the solve, from the LU
+                    norm.append((torch.linalg.lu_solve(LU, piv, eye), dofs[A]))
+                else:
+                    norm.append((LU, piv, dofs[A]))
+            self.stages.append(dict(up=_stack_matvecs(up, dev),
+                                    norm=_stack_inverses(norm, dev) if expl_inverse
+                                    else _stack_lus(norm, dev),
                                     down=_stack_matvecs(down, dev)))
             self._stat(l, e_sizes, [int(sum(s)) for _, _, s in info], rows, tic, dbg)
 
@@ -371,7 +400,8 @@ class NormalizedNDTorch(_TorchND):
         T = _Timer(profile, self.dev, 16 if x.is_complex() else 8)
         for k, st in enumerate(self.stages, 1):                       # upward
             T.run(k, 'up: S_re', lambda: _apply_matvecs(x, st['up'], cast), st['up'])
-            T.run(k, 'up: D^-1', lambda: _apply_lus(x, st['norm'], cast), st['norm'])
+            T.run(k, 'up: D^-1', lambda: (_apply_inverses if self.expl_inverse else _apply_lus)(
+                x, st['norm'], cast), st['norm'])
         for k in range(len(self.stages), 0, -1):                      # downward (top: S = I)
             st = self.stages[k - 1]
             T.run(k, 'down: S_er', lambda: _apply_matvecs(x, st['down'], cast), st['down'])
