@@ -141,6 +141,32 @@ def _merge(rows, dofs, parent_of, dev, dt):
     return newrows, newdofs, info
 
 
+def _value_counts(tensors):
+    """[subnormal, exact zero, non-finite, total] entries over a set of tensors."""
+    c = [0, 0, 0, 0]
+    for t in tensors:
+        a = t.abs()
+        tiny = torch.finfo(a.dtype).tiny
+        c[0] += int(((a > 0) & (a < tiny)).sum())
+        c[1] += int((a == 0).sum())
+        c[2] += int((~torch.isfinite(a)).sum())
+        c[3] += a.numel()
+    return c
+
+
+def _print_value_table(title, rows):
+    print(f"\n{title}")
+    print(f"{'stage':>6s} {'kind':<28s}{'entries':>12s}{'subnormal':>11s}{'zero':>12s}{'non-finite':>11s}")
+    tot = defaultdict(lambda: [0, 0, 0, 0])
+    for (stg, kind), c in rows:
+        print(f"{str(stg):>6s} {kind:<28s}{c[3]:12d}{c[0]:11d}{c[1]:12d}{c[2]:11d}")
+        for i in range(4):
+            tot[kind][i] += c[i]
+    print("-" * 80)
+    for kind, c in tot.items():
+        print(f"{'all':>6s} {kind:<28s}{c[3]:12d}{c[0]:11d}{c[1]:12d}{c[2]:11d}")
+
+
 class _SolveProfile:
     """
     Timing of the phases of a solve, per stage: wall time, number of torch
@@ -153,6 +179,12 @@ class _SolveProfile:
         self.on, self.dev, self.itemsize = on, dev, itemsize
         self.rows = defaultdict(lambda: [0., 0, 0])        # (stage, phase) -> [t, calls, entries]
         self.order = []
+        self.vals = []                                     # [((stage, operand), counts)]
+
+    def vec(self, stage, kind, tensors):
+        """Value counts of the vector operands of a phase (not timed)."""
+        if self.on:
+            self.vals.append(((stage, kind), _value_counts(list(tensors))))
 
     def start(self):
         if not self.on:
@@ -189,6 +221,8 @@ class _SolveProfile:
         print("-" * len(hdr))
         for ph in [p_ for p_ in phases if p_ in tot] + ['TOTAL']:
             print(self._line('all', ph, *tot[ph]))
+        if self.vals:
+            _print_value_table(f"{name} solve: values of the matvec vector operands", self.vals)
         return {k: tuple(v) for k, v in self.rows.items()}
 
     def _line(self, stg, ph, t, c, n):
@@ -215,16 +249,22 @@ class _TorchND:
     def _first(self, dofs, a):
         return int(self.dof_first[dofs[a][0]])
 
-    def _stat(self, l, n_e, n_r, n_blocks, max_block, rows, tic, dbg):
+    def _stat(self, l, elim, remain, rows, tic, dbg):
+        """elim: sizes of the interfaces eliminated at level l; remain: sizes of
+        the level-(l-1) interfaces the remaining unknowns form.  Both solvers
+        report the same quantities."""
         _sync(self.dev)
         nnz = sum(b.numel() for ra in rows.values() for b in ra.values())
-        st = dict(stage=self.L - l + 1, level=l, n_e=n_e, n_r=n_r, n_blocks=n_blocks,
-                  max_block=max_block, nnz=int(nnz), t=time.time() - tic)
+        st = dict(stage=self.L - l + 1, level=l,
+                  n_e=int(sum(elim)), e_ifaces=len(elim), e_max=max(elim, default=0),
+                  n_r=int(sum(remain)), r_ifaces=len(remain), r_max=max(remain, default=0),
+                  nnz=int(nnz), t=time.time() - tic)
         self.stats.append(st)
         if dbg > 0:
-            print(f"{self.name} stage {st['stage']:2d} (level {l:2d}): eliminated {n_e:8d}, "
-                  f"remaining {n_r:8d}, {n_blocks:5d} blocks (max {max_block:6d}), "
-                  f"stored S {st['nnz']:11d}, {st['t']:.2f}s", flush=True)
+            print(f"{self.name} stage {st['stage']:2d} (level {l:2d}): "
+                  f"eliminated {st['n_e']:8d} in {st['e_ifaces']:5d} ifaces (max {st['e_max']:6d}), "
+                  f"remaining {st['n_r']:8d} in {st['r_ifaces']:5d} level-{l - 1} ifaces "
+                  f"(max {st['r_max']:6d}), stored S {st['nnz']:11d}, {st['t']:.2f}s", flush=True)
 
     def _rhs(self, b):
         b = np.asarray(b)
@@ -303,7 +343,7 @@ class NormalizedNDTorch(_TorchND):
                 norm.append((A, ch, sizes, LU, piv))
             self.stages.append(dict(level=l, E=E, e_size=e_dofs, Ser=Ser, Sre=Sre, norm=norm))
             n_r = sum(len(d) for d in dofs.values())
-            self._stat(l, n_e, n_r, len(norm), max(int(sum(s)) for _, _, s in info), rows, tic, dbg)
+            self._stat(l, list(e_dofs.values()), [int(sum(sz)) for _, _, sz in info], rows, tic, dbg)
 
         assert len(rows) == 1, "top level should consist of one interface"
         (A_top, r_top), = rows.items()
@@ -315,6 +355,16 @@ class NormalizedNDTorch(_TorchND):
         if dbg > 0:
             print(f"{name}: top separator {len(self.top)} DOFs, build {self.t_build:.2f}s, "
                   f"stored nnz = {self.nnz_factors()}")
+
+    def value_report(self):
+        """Subnormal / zero / non-finite entries of the stored factors, per stage."""
+        rows = []
+        for k, st in enumerate(self.stages, 1):
+            rows.append(((k, 'S_re'), _value_counts([b for v in st['Sre'].values() for _, b in v])))
+            rows.append(((k, 'S_er'), _value_counts([b for v in st['Ser'].values() for _, b in v])))
+            rows.append(((k, 'LU of D'), _value_counts([LU for _, _, _, LU, _ in st['norm']])))
+        _print_value_table(f"{self.name} factors: entry values", rows)
+        return rows
 
     def nnz_factors(self):
         tot = 0
@@ -335,6 +385,7 @@ class NormalizedNDTorch(_TorchND):
         fes = []
         for k, st in enumerate(self.stages, 1):              # upward
             fe = {e: f.pop(e) for e in st['E']}
+            P.vec(k, 'up: f_e (S_re operand)', fe.values())
             t0 = P.start()
             nc = ne = 0
             for e, lst in st['Sre'].items():
@@ -366,6 +417,7 @@ class NormalizedNDTorch(_TorchND):
                 for a, part in zip(ch, torch.split(u[A], sizes, dim=0)):
                     uc[a] = part
             P.stop(k, 'down: split', t0, len(st['norm']))
+            P.vec(k, 'down: u_r (S_er operand)', uc.values())
             t0 = P.start()
             nc = ne = 0
             for e in st['E']:
@@ -436,7 +488,11 @@ class BlockNDTorch(_TorchND):
                     ra.pop(e, None)
             self.stages.append(dict(level=l, merge=merge, elim=elim, e_size=e_dofs))
             n_r = sum(len(d) for d in dofs.values())
-            self._stat(l, n_e, n_r, len(E), max(e_dofs.values()), rows, tic, dbg)
+            remain = defaultdict(int)                       # remaining, grouped at level l - 1
+            if l > 1:
+                for a_, d_ in dofs.items():
+                    remain[int(dof_iface[l - 1][d_[0]])] += len(d_)
+            self._stat(l, list(e_dofs.values()), list(remain.values()), rows, tic, dbg)
 
         self.top = top_dofs
         _sync(dev)
@@ -444,6 +500,16 @@ class BlockNDTorch(_TorchND):
         if dbg > 0:
             print(f"{name}: top separator {len(self.top)} DOFs, build {self.t_build:.2f}s, "
                   f"stored nnz = {self.nnz_factors()}")
+
+    def value_report(self):
+        """Subnormal / zero / non-finite entries of the stored factors, per stage."""
+        rows = []
+        for k, st in enumerate(self.stages, 1):
+            rows.append(((k, 'A_re'), _value_counts([b for _, _, _, _, Are in st['elim'] for _, b in Are])))
+            rows.append(((k, 'W'), _value_counts([b for _, _, _, Wl, _ in st['elim'] for _, b in Wl])))
+            rows.append(((k, 'LU of A_ee'), _value_counts([LU for _, LU, _, _, _ in st['elim']])))
+        _print_value_table(f"{self.name} factors: entry values", rows)
+        return rows
 
     def nnz_factors(self):
         tot = 0
@@ -481,10 +547,12 @@ class BlockNDTorch(_TorchND):
             if P.on:
                 P.stop(k, 'up: lu_solve (A_ee^-1)', time.perf_counter() - tl, nl, ne_l)
                 P.stop(k, 'up: A_re matvec', time.perf_counter() - tm, nm, ne_m)
+            P.vec(k, 'up: y_e (A_re operand)', y.values())
             ys.append(y)
         u = {}
         for k, (st, y) in zip(range(len(self.stages), 0, -1),
                               zip(reversed(self.stages), reversed(ys))):     # downward
+            P.vec(k, 'down: u_r (W operand)', u.values())
             t0 = P.start()
             nc = ne = 0
             for e, LU, piv, Wl, Are in st['elim']:

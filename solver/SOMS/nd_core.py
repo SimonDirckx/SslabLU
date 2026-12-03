@@ -129,6 +129,26 @@ def _groups(g):
     return np.split(order, starts[1:])
 
 
+def _group_sizes(ids):
+    return np.unique(ids, return_counts=True)[1] if len(ids) else np.zeros(0, dtype=np.int64)
+
+
+def _stage_stat(name, L, l, elim, remain, nnz, t, dbg):
+    """Per-stage statistics, identical fields for both solvers: elim = sizes of
+    the interfaces eliminated at level l, remain = sizes of the level-(l-1)
+    interfaces formed by the remaining unknowns."""
+    st = dict(stage=L - l + 1, level=l,
+              n_e=int(np.sum(elim)), e_ifaces=len(elim), e_max=int(np.max(elim, initial=0)),
+              n_r=int(np.sum(remain)), r_ifaces=len(remain), r_max=int(np.max(remain, initial=0)),
+              nnz=int(nnz), t=t)
+    if dbg > 0:
+        print(f"{name} stage {st['stage']:2d} (level {l:2d}): "
+              f"eliminated {st['n_e']:8d} in {st['e_ifaces']:5d} ifaces (max {st['e_max']:6d}), "
+              f"remaining {st['n_r']:8d} in {st['r_ifaces']:5d} level-{l - 1} ifaces "
+              f"(max {st['r_max']:6d}), nnz(S) = {st['nnz']:10d}, {t:.2f}s", flush=True)
+    return st
+
+
 # ---------------------------------------------------------------------------
 # Normalized nested dissection (SOMS)
 # ---------------------------------------------------------------------------
@@ -170,15 +190,9 @@ class NormalizedND:
             cur = cur[r_loc]
             if keep_systems:
                 self.systems.append((cur.copy(), S))
-            st = dict(stage=L - l + 1, level=l, n_e=len(e_loc), n_r=len(r_loc),
-                      n_blocks=len(blocks), max_block=max(len(b[0]) for b in blocks),
-                      nnz=S.nnz, t=time.time() - tic)
+            st = _stage_stat(name, L, l, _group_sizes(dof_iface[l][self.stages[-1]['e']]),
+                             np.array([len(r) for r, _ in blocks]), S.nnz, time.time() - tic, dbg)
             self.stats.append(st)
-            if dbg > 0:
-                print(f"{name} stage {st['stage']:2d} (level {l:2d}): eliminated {st['n_e']:8d}, "
-                      f"remaining {st['n_r']:8d} in {st['n_blocks']:5d} interfaces "
-                      f"(max {st['max_block']:6d}), nnz(S) = {st['nnz']:10d}, {st['t']:.2f}s",
-                      flush=True)
 
         self.top = cur
         self.t_build = time.time() - tic0
@@ -288,15 +302,10 @@ class BlockND:
             self.stages.append(dict(level=l, e_loc=e_loc, r_loc=r_loc, W=W, Are=Are,
                                     blocks=blocks, e=cur[e_loc]))
             cur = cur[r_loc]
-            st = dict(stage=L - l + 1, level=l, n_e=len(e_loc), n_r=len(r_loc),
-                      n_blocks=len(blocks), max_block=max(len(b[0]) for b in blocks),
-                      nnz=0 if S is None else S.nnz, t=time.time() - tic)
+            st = _stage_stat(name, L, l, np.array([len(r) for r, _ in blocks]),
+                             _group_sizes(dof_iface[l - 1][cur]) if l > 1 else np.zeros(0, dtype=np.int64),
+                             0 if S is None else S.nnz, time.time() - tic, dbg)
             self.stats.append(st)
-            if dbg > 0:
-                print(f"{name} stage {st['stage']:2d} (level {l:2d}): eliminated {st['n_e']:8d} "
-                      f"in {st['n_blocks']:5d} interfaces (max {st['max_block']:6d}), "
-                      f"remaining {st['n_r']:8d}, nnz(Schur) = {st['nnz']:10d}, {st['t']:.2f}s",
-                      flush=True)
 
         self.top = self.stages[-1]['e']
         self.t_build = time.time() - tic0

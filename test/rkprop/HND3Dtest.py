@@ -74,12 +74,19 @@ parser.add_argument("--device", default="cpu", help="torch device, e.g. cpu or c
 parser.add_argument("--profile-solve", action="store_true",
                     help="after the timed solve, solve once more with per-phase / per-stage "
                          "profiling (torch backend)")
+parser.add_argument("--value-check", action="store_true",
+                    help="report subnormal / zero / non-finite entries of the factors (torch "
+                         "backend; with --profile-solve also of the solve vectors)")
+parser.add_argument("--flush-denormal", action="store_true",
+                    help="torch.set_flush_denormal(True): subnormal numbers are flushed to zero")
 parser.add_argument("--compare-scipy", action="store_true",
                     help="also factor with the scipy backend and report the difference "
                          "(small cases only)")
 args = parser.parse_args()
 kh, p, nb = args.kh, args.p, args.nb
 ok = True
+if args.flush_denormal:
+    print(f"torch.set_flush_denormal(True): {'enabled' if torch.set_flush_denormal(True) else 'NOT supported on this CPU'}")
 
 print("=" * 72)
 print(f"3D Helmholtz kh = {kh:g}, {nb}^3 boxes, p = {p} "
@@ -132,6 +139,8 @@ def run(name, H, A, rhs, ue, t_asm, rebuild=None):
     tic = time.time(); u = H.solve(rhs); t_sol = time.time() - tic
     res = np.linalg.norm(A @ u - rhs) / np.linalg.norm(rhs)
     ok &= res < 1e-8
+    if args.value_check and args.backend == 'torch':
+        H.value_report()
     if args.profile_solve and args.backend == 'torch':
         H.solve(rhs, profile=True)
     if args.compare_scipy and args.backend != 'scipy' and rebuild is not None:
