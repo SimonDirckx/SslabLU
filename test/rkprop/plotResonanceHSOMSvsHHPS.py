@@ -34,6 +34,8 @@ ap.add_argument("--kmin", type=int, default=1, help="largest delta = 10^-kmin")
 ap.add_argument("--kmax", type=int, default=8, help="smallest delta = 10^-kmax")
 ap.add_argument("--backend", choices=["torch", "scipy"], default="torch")
 ap.add_argument("--device", default="cpu", help="torch device, e.g. cpu or cuda")
+ap.add_argument("--expl-inverse", action="store_true",
+                help="HSOMS with explicit D^-1 (passed to helmholtzHSOMSvsHHPS.py)")
 ap.add_argument("--from-csv", default=None, help="only re-plot an existing CSV")
 args = ap.parse_args()
 
@@ -64,7 +66,7 @@ for d in deltas:
                          f"than to the target k0 = {k0:.12g}\n")
 sys.stderr.flush()
 
-tag = f"p{args.p}_nb{args.nb}"
+tag = f"p{args.p}_nb{args.nb}" + ("_inv" if args.expl_inverse else "")
 csv = args.from_csv or os.path.join(HERE, f"resonanceH2D_{tag}.csv")
 png = os.path.join(HERE, f"resonanceH2D_{tag}.png")
 
@@ -77,7 +79,8 @@ if args.from_csv is None:
         delta = 10.0 ** (-k)
         cmd = [sys.executable, TEST, "--p", str(args.p), "--nb", str(args.nb),
                "--kh", repr(k0 + delta), "--p-factor", repr(float(args.p_factor)),
-               "--backend", args.backend, "--device", args.device]
+               "--backend", args.backend, "--device", args.device] \
+              + (["--expl-inverse"] if args.expl_inverse else [])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             sys.stderr.write(f"\n--- child failed (exit {proc.returncode}): {' '.join(cmd)}\n"
@@ -93,7 +96,7 @@ if args.from_csv is None:
         print(f"delta = 1e-{k}:  HSOMS {got['HSOMS']:.2e}   HHPS {got['HHPS']:.2e}", flush=True)
     np.savetxt(csv, np.array(rows), delimiter=",",
                header=f"k0={k0!r} (m^2+n^2={s_best}), p={args.p}, nb={args.nb}, "
-                      f"p_factor={args.p_factor}\n"
+                      f"p_factor={args.p_factor}, expl_inverse={args.expl_inverse}\n"
                       "delta,hsoms_skel_l2,hhps_skel_l2")
     print("wrote", csv)
 
@@ -118,7 +121,8 @@ ax.set_xlim(kk[0] - 0.3, kk[-1] + 1.1)
 ax.set_xlabel(r"$\delta$  ($\kappa = \pi\sqrt{%d} + \delta$)" % s_best)
 ax.set_ylabel("relative $\\ell^2$ error (skeleton)")
 ax.set_title(f"2D: approach to the Dirichlet resonance $\\kappa_0 = {k0:.5f}$\n"
-             f"unit square, {args.nb}$^2$ boxes, p = {args.p}, nested dissection",
+             f"unit square, {args.nb}$^2$ boxes, p = {args.p}, nested dissection"
+             + (", HSOMS explicit $D^{-1}$" if args.expl_inverse else ""),
              fontsize=10, color=INK)
 ax.grid(True, which="major", color=GRID, lw=0.8)
 ax.grid(False, which="minor")

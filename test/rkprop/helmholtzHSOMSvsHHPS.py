@@ -59,6 +59,9 @@ parser.add_argument("--yfirst", action="store_true", help="first split in y inst
 parser.add_argument("--backend", choices=["torch", "scipy"], default="torch",
                     help="factorization backend (default torch: block-sparse dense kernels)")
 parser.add_argument("--device", default="cpu", help="torch device, e.g. cpu or cuda")
+parser.add_argument("--expl-inverse", action="store_true",
+                    help="HSOMS applies D^-1 as explicit inverses (matrix products) in the "
+                         "factorization and the solve, instead of through LU factors")
 args = parser.parse_args()
 
 kh, p, nb = args.kh, args.p, args.nb
@@ -97,7 +100,8 @@ print(f"{nb} x {nb} boxes, p = {p} Gauss nodes per edge "
 print(f"{args.nsrc} sources, distance to square in "
       f"[{min(map(dist_to_square, src)):.2f}, {max(map(dist_to_square, src)):.2f}]")
 print(f"nested dissection: {'x' if xfirst else 'y'} first, {2 * int(round(np.log2(nb)))} levels, "
-      f"backend {args.backend}" + (f" on {args.device}" if args.backend == 'torch' else ""))
+      f"backend {args.backend}" + (f" on {args.device}" if args.backend == 'torch' else "")
+      + (", HSOMS with explicit D^-1" if args.expl_inverse else ""))
 print("=" * 72)
 
 results = {}
@@ -110,7 +114,8 @@ Sii, Sib, _, XY_s, Ii_s, Ib_s = soms2d.SOMS_solver_sparse(
     p, p, nb, nb, 1., 1., coeffs={'c11': 1., 'c22': 1., 'c': kh**2}, ct_pde=True,
     weighted=not args.unweighted, p_factor=args.p_factor)
 t_asm = time.time() - tic
-Hs = HSOMS2D(Sii, nb, nb, p, p, xfirst=xfirst, backend=args.backend, device=args.device)
+Hs = HSOMS2D(Sii, nb, nb, p, p, xfirst=xfirst, backend=args.backend, device=args.device,
+             expl_inverse=args.expl_inverse)
 rhs = -(Sib @ u_exact(XY_s[Ib_s]))
 tic = time.time(); ui = Hs.solve(rhs); t_sol = time.time() - tic
 results['HSOMS'] = dict(n=Sii.shape[0], nnz=Hs.nnz_factors(), asm=t_asm, factor=Hs.t_build,

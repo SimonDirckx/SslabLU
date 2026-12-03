@@ -34,6 +34,8 @@ import mumps
 import torch
 
 import solver.SOMS.SOMS3D_csr as soms3d
+from solver.SOMS.HSOMS3D_csr import HSOMS3D
+from solver.SOMS.HHPS3D_csr import HHPS3D_from_domain
 from solver.hpsmultidomain.hpsmultidomain.domain_driver import Domain_Driver
 from solver.hpsmultidomain.hpsmultidomain.geom import BoxGeometry
 import solver.hpsmultidomain.hpsmultidomain.pdo as hps_pdo
@@ -56,12 +58,20 @@ parser.add_argument("--unweighted", action="store_true", help="SOMS with the unw
 parser.add_argument("--face-avg", action="store_true",
                     help="SOMS HPS-style lift: each domino face lifted on its own, shared "
                          "edge/corner nodes averaged (needed for --p-cheb-const > 0)")
+parser.add_argument("--solver", choices=["mumps", "nd"], default="mumps",
+                    help="direct solver for both systems: MUMPS (default) or nested dissection "
+                         "(HSOMS3D / HHPS3D; nb must be a power of 2)")
+parser.add_argument("--expl-inverse", action="store_true",
+                    help="--solver nd: HSOMS applies D^-1 as explicit inverses instead of "
+                         "through LU factors")
 parser.add_argument("--mumps-block", type=int, default=None,
                     help="MUMPS ICNTL(15) block size (default p^2, one face; 0 = off)")
 args = parser.parse_args()
 
 kh, p, nb = args.kh, args.p, args.nb
 mblock = p * p if args.mumps_block is None else args.mumps_block
+if args.solver == 'nd' and (nb < 2 or nb & (nb - 1)):
+    raise SystemExit(f"--solver nd needs nb a power of 2 (got {nb})")
 
 # ---------------------------------------------------------------------------
 # exact solution: random exterior Green's sources
@@ -122,7 +132,11 @@ print(f"{nb}^3 boxes, p = {p} Gauss nodes per face direction "
 print(f"SOMS domino grid {pc} x {pc} x {nl}, HPS leaf grid {p+2}^3")
 print(f"{args.nsrc} sources, distance to cube in "
       f"[{min(map(dist_to_cube, src)):.2f}, {max(map(dist_to_cube, src)):.2f}]")
-print(f"MUMPS: metis ordering, ICNTL(15) block = {mblock if mblock else 'off'}")
+if args.solver == 'nd':
+    print("nested dissection: HSOMS3D (normalized ND" + (", explicit D^-1" if args.expl_inverse else "")
+          + ") and HHPS3D (block ND), torch")
+else:
+    print(f"MUMPS: metis ordering, ICNTL(15) block = {mblock if mblock else 'off'}")
 print("=" * 72)
 
 results = {}
@@ -138,8 +152,14 @@ Sii, Sib, _, XY_s, Ii_s, Ib_s = soms3d.SOMS_solver_sparse(
     weighted=not args.unweighted, face_avg=args.face_avg)
 t_build = time.time() - tic
 lift = soms3d.SOMS_solver_sparse.lift_info[0]
-ctx, t_an, t_fac = mumps_factor(Sii, mblock)
-ui, t_sol = mumps_solve(ctx, -(Sib @ u_exact(XY_s[Ib_s])))
+rhs = -(Sib @ u_exact(XY_s[Ib_s]))
+if args.solver == 'nd':
+    ctx = HSOMS3D(Sii, XY_s[Ii_s], nb, nb, nb, expl_inverse=args.expl_inverse)
+    t_an, t_fac = 0., ctx.t_build
+    tic = time.time(); ui = ctx.solve(rhs); t_sol = time.time() - tic
+else:
+    ctx, t_an, t_fac = mumps_factor(Sii, mblock)
+    ui, t_sol = mumps_solve(ctx, rhs)
 results['SOMS'] = dict(n=Sii.shape[0], nnz=Sii.nnz, build=t_build, analysis=t_an,
                        factor=t_fac, solve=t_sol, err=errors(ui, u_exact(XY_s[Ii_s])))
 if args.face_avg:
@@ -163,8 +183,14 @@ t_build = time.time() - tic
 Aii, Aix = H.A_CC.tocsr(), H.A_CX.tocsr()
 XY_hi = H.hps.xx_ext[H.hps.I_copy1].numpy()
 XY_hb = H.XX_active[H.I_Xtot].numpy()
-ctx, t_an, t_fac = mumps_factor(Aii, mblock)
-ui_h, t_sol = mumps_solve(ctx, -(Aix @ u_exact(XY_hb)))
+rhs = -(Aix @ u_exact(XY_hb))
+if args.solver == 'nd':
+    ctx = HHPS3D_from_domain(H, nb, nb, nb)
+    t_an, t_fac = 0., ctx.t_build
+    tic = time.time(); ui_h = ctx.solve(rhs); t_sol = time.time() - tic
+else:
+    ctx, t_an, t_fac = mumps_factor(Aii, mblock)
+    ui_h, t_sol = mumps_solve(ctx, rhs)
 results['HPS'] = dict(n=Aii.shape[0], nnz=Aii.nnz, build=t_build, analysis=t_an,
                       factor=t_fac, solve=t_sol, err=errors(ui_h, u_exact(XY_hi)))
 print("HPS done")

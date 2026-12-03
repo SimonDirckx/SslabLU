@@ -36,6 +36,10 @@ ap.add_argument("--p-cheb-const", type=int, default=2)
 ap.add_argument("--face-avg", action=argparse.BooleanOptionalAction, default=True,
                 help="SOMS face-averaged lift (default on; --no-face-avg = joint E^+)")
 ap.add_argument("--p-factor", type=float, default=np.sqrt(2.0))
+ap.add_argument("--solver", choices=["mumps", "nd"], default="mumps",
+                help="direct solver passed to helmholtzSOMSvsHPS3D.py (nd: nb a power of 2)")
+ap.add_argument("--expl-inverse", action="store_true",
+                help="--solver nd: HSOMS with explicit D^-1")
 ap.add_argument("--kmin", type=int, default=1, help="largest delta = 10^-kmin")
 ap.add_argument("--kmax", type=int, default=8, help="smallest delta = 10^-kmax")
 ap.add_argument("--from-csv", default=None, help="only re-plot an existing CSV")
@@ -47,7 +51,8 @@ s_best = min((l * l + m * m + n * n for l in range(1, M) for m in range(1, M) fo
              key=lambda s: abs(np.pi * np.sqrt(s) - args.kh0))
 k0 = float(np.pi * np.sqrt(s_best))
 tag = f"p{args.p}_nb{args.nb}" + (f"_c{args.p_cheb_const}" if args.p_cheb_const else "") \
-    + ("_favg" if args.face_avg else "")
+    + ("_favg" if args.face_avg else "") + ("_nd" if args.solver == 'nd' else "") \
+    + ("_inv" if args.solver == 'nd' and args.expl_inverse else "")
 csv = args.from_csv or os.path.join(HERE, f"resonance3D_{tag}.csv")
 png = os.path.join(HERE, f"resonance3D_{tag}.png")
 
@@ -61,7 +66,8 @@ if args.from_csv is None:
                "--kh", repr(k0 + delta),
                "--p-cheb-const", str(args.p_cheb_const),
                "--p-factor", repr(float(args.p_factor))] \
-            + (["--face-avg"] if args.face_avg else [])
+            + (["--face-avg"] if args.face_avg else []) + ["--solver", args.solver] \
+            + (["--expl-inverse"] if args.expl_inverse else [])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             sys.stderr.write(f"\n--- child failed (exit {proc.returncode}): {' '.join(cmd)}\n"
@@ -104,7 +110,9 @@ ax.set_xlabel(r"$\delta$  ($\kappa = \pi\sqrt{%d} + \delta$)" % s_best)
 ax.set_ylabel("relative $\\ell^2$ error (skeleton)")
 ax.set_title(f"3D: approach to the Dirichlet resonance $\\kappa_0 = {k0:.5f}$\n"
              f"unit cube, {args.nb}$^3$ boxes, p = {args.p};  SOMS: p+{args.p_cheb_const} short"
-             + (", face-averaged lift" if args.face_avg else ", joint $E^+$ lift"),
+             + (", face-averaged lift" if args.face_avg else ", joint $E^+$ lift")
+             + (";  nested dissection" + (", explicit $D^{-1}$" if args.expl_inverse else "")
+                if args.solver == 'nd' else ";  MUMPS"),
              fontsize=10, color=INK)
 ax.grid(True, which="major", color=GRID, lw=0.8)
 ax.grid(False, which="minor")
