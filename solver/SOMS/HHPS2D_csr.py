@@ -191,10 +191,10 @@ class HHPS2D:
         return int(sum(s['W'].nnz + s['Are'].nnz + sum(len(r) ** 2 for r, _ in s['blocks'])
                        for s in self.stages))
 
-    def solve(self, b):
-        """Solve A u = b.  b: (n,) or (n, nrhs)."""
+    def solve(self, b, profile=False):
+        """Solve A u = b.  profile: torch backend only.  b: (n,) or (n, nrhs)."""
         if self._impl is not None:
-            return self._impl.solve(b)
+            return self._impl.solve(b, profile=profile)
         b = np.asarray(b)
         vec = b.ndim == 1
         f = b.reshape(self.n, -1).astype(np.result_type(self.dtype, b.dtype), copy=True)

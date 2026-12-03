@@ -71,6 +71,9 @@ parser.add_argument("--face-avg", action=argparse.BooleanOptionalAction, default
 parser.add_argument("--backend", choices=["torch", "scipy"], default="torch",
                     help="factorization backend (default torch: block-sparse dense kernels)")
 parser.add_argument("--device", default="cpu", help="torch device, e.g. cpu or cuda")
+parser.add_argument("--profile-solve", action="store_true",
+                    help="after the timed solve, solve once more with per-phase / per-stage "
+                         "profiling (torch backend)")
 parser.add_argument("--compare-scipy", action="store_true",
                     help="also factor with the scipy backend and report the difference "
                          "(small cases only)")
@@ -129,6 +132,8 @@ def run(name, H, A, rhs, ue, t_asm, rebuild=None):
     tic = time.time(); u = H.solve(rhs); t_sol = time.time() - tic
     res = np.linalg.norm(A @ u - rhs) / np.linalg.norm(rhs)
     ok &= res < 1e-8
+    if args.profile_solve and args.backend == 'torch':
+        H.solve(rhs, profile=True)
     if args.compare_scipy and args.backend != 'scipy' and rebuild is not None:
         H2 = rebuild('scipy')
         u2 = H2.solve(rhs)

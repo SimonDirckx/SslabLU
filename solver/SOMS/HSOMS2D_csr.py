@@ -242,10 +242,10 @@ class HSOMS2D:
                        for s in self.stages))
 
     # ------------------------------------------------------------------
-    def solve(self, b):
-        """Solve Sii u = b.  b: (n_i,) or (n_i, nrhs)."""
+    def solve(self, b, profile=False):
+        """Solve Sii u = b.  profile: torch backend only.  b: (n_i,) or (n_i, nrhs)."""
         if self._impl is not None:
-            return self._impl.solve(b)
+            return self._impl.solve(b, profile=profile)
         b = np.asarray(b, dtype=float)
         vec = b.ndim == 1
         f = b.reshape(self.n, -1).copy()

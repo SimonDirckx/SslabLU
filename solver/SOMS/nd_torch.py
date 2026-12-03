@@ -141,6 +141,62 @@ def _merge(rows, dofs, parent_of, dev, dt):
     return newrows, newdofs, info
 
 
+class _SolveProfile:
+    """
+    Timing of the phases of a solve, per stage: wall time, number of torch
+    calls, and matrix entries read (for the effective bandwidth).  Disabled:
+    every method is a no-op.  On CUDA every timed section is synchronized,
+    which itself costs time; read the CUDA numbers as an upper bound.
+    """
+
+    def __init__(self, on, dev, itemsize):
+        self.on, self.dev, self.itemsize = on, dev, itemsize
+        self.rows = defaultdict(lambda: [0., 0, 0])        # (stage, phase) -> [t, calls, entries]
+        self.order = []
+
+    def start(self):
+        if not self.on:
+            return 0.
+        _sync(self.dev)
+        return time.perf_counter()
+
+    def stop(self, stage, phase, t0, calls=1, entries=0):
+        if not self.on:
+            return
+        _sync(self.dev)
+        key = (stage, phase)
+        if key not in self.rows:
+            self.order.append(key)
+        r = self.rows[key]
+        r[0] += time.perf_counter() - t0
+        r[1] += calls
+        r[2] += entries
+
+    def report(self, name, phases):
+        if not self.on:
+            return None
+        hdr = (f"{'stage':>6s} {'phase':<22s}{'calls':>9s}{'M entries':>11s}{'time[s]':>10s}"
+               f"{'us/call':>10s}{'GB/s':>8s}")
+        print(f"\n{name} solve profile")
+        print(hdr)
+        tot = defaultdict(lambda: [0., 0, 0])
+        for key in self.order:
+            stg, ph = key
+            t, c, n = self.rows[key]
+            for k2 in (ph, 'TOTAL'):
+                tot[k2][0] += t; tot[k2][1] += c; tot[k2][2] += n
+            print(self._line(str(stg), ph, t, c, n))
+        print("-" * len(hdr))
+        for ph in [p_ for p_ in phases if p_ in tot] + ['TOTAL']:
+            print(self._line('all', ph, *tot[ph]))
+        return {k: tuple(v) for k, v in self.rows.items()}
+
+    def _line(self, stg, ph, t, c, n):
+        us = 1e6 * t / c if c else 0.
+        gbs = n * self.itemsize / t / 1e9 if t > 0 and n else 0.
+        return f"{stg:>6s} {ph:<22s}{c:9d}{n / 1e6:11.2f}{t:10.4f}{us:10.1f}{gbs:8.2f}"
+
+
 def _numel(blocks):
     return int(sum(b.numel() for b in blocks))
 
@@ -268,33 +324,65 @@ class NormalizedNDTorch(_TorchND):
             tot += sum(LU.numel() for _, _, _, LU, _ in st['norm'])
         return int(tot)
 
-    def solve(self, b):
+    def solve(self, b, profile=False):
+        """Solve S u = b.  profile=True prints (and stores in self.last_profile)
+        the time, number of torch calls and entries read per phase and stage."""
+        P = _SolveProfile(profile, self.dev, 16 if self.dt == torch.complex128 else 8)
+        t0 = P.start()
         f, vec, nrhs, dt = self._rhs(b)
+        P.stop('-', 'rhs gather', t0, len(self.leaf_idx))
         cast = (lambda t: t.to(dt)) if dt != self.dt else (lambda t: t)
         fes = []
-        for st in self.stages:                               # upward
+        for k, st in enumerate(self.stages, 1):              # upward
             fe = {e: f.pop(e) for e in st['E']}
+            t0 = P.start()
+            nc = ne = 0
             for e, lst in st['Sre'].items():
                 for a, blk in lst:
                     f[a] = f[a] - cast(blk) @ fe[e]
+                    nc += 1; ne += blk.numel()
+            P.stop(k, 'up: S_re matvec', t0, nc, ne)
             newf = {}
+            tc = tl = 0.
+            ne = 0
             for A, ch, sizes, LU, piv in st['norm']:
-                newf[A] = torch.linalg.lu_solve(cast(LU), piv, torch.cat([f[a] for a in ch], 0))
+                t1 = P.start()
+                rhs_A = torch.cat([f[a] for a in ch], 0)
+                t2 = P.start()
+                newf[A] = torch.linalg.lu_solve(cast(LU), piv, rhs_A)
+                t3 = P.start()
+                tc += t2 - t1; tl += t3 - t2; ne += LU.numel()
+            if P.on:
+                P.stop(k, 'up: cat (merge)', time.perf_counter() - tc, len(st['norm']))
+                P.stop(k, 'up: lu_solve (D^-1)', time.perf_counter() - tl, len(st['norm']), ne)
             f = newf
             fes.append(fe)
         u = f                                                # top: S^(L-1) = I
-        for st, fe in zip(reversed(self.stages), reversed(fes)):   # downward
+        for k, (st, fe) in zip(range(len(self.stages), 0, -1),
+                               zip(reversed(self.stages), reversed(fes))):   # downward
+            t0 = P.start()
             uc = {}
             for A, ch, sizes, _, _ in st['norm']:
                 for a, part in zip(ch, torch.split(u[A], sizes, dim=0)):
                     uc[a] = part
+            P.stop(k, 'down: split', t0, len(st['norm']))
+            t0 = P.start()
+            nc = ne = 0
             for e in st['E']:
                 ue = fe[e]
                 for bb, blk in st['Ser'][e]:
                     ue = ue - cast(blk) @ uc[bb]
+                    nc += 1; ne += blk.numel()
                 uc[e] = ue
+            P.stop(k, 'down: S_er matvec', t0, nc, ne)
             u = uc
-        return self._out(u, nrhs, dt, vec)
+        t0 = P.start()
+        out = self._out(u, nrhs, dt, vec)
+        P.stop('-', 'out scatter', t0, len(self.leaf_idx))
+        self.last_profile = P.report(self.name, [
+            'rhs gather', 'up: S_re matvec', 'up: cat (merge)', 'up: lu_solve (D^-1)',
+            'down: split', 'down: S_er matvec', 'out scatter'])
+        return out
 
 
 class BlockNDTorch(_TorchND):
@@ -364,30 +452,60 @@ class BlockNDTorch(_TorchND):
                 tot += LU.numel() + _numel([b for _, b in Wl]) + _numel([b for _, b in Are])
         return int(tot)
 
-    def solve(self, b):
+    def solve(self, b, profile=False):
+        """Solve A u = b.  profile=True prints (and stores in self.last_profile)
+        the time, number of torch calls and entries read per phase and stage."""
+        P = _SolveProfile(profile, self.dev, 16 if self.dt == torch.complex128 else 8)
+        t0 = P.start()
         f, vec, nrhs, dt = self._rhs(b)
+        P.stop('-', 'rhs gather', t0, len(self.leaf_idx))
         cast = (lambda t: t.to(dt)) if dt != self.dt else (lambda t: t)
         ys = []
-        for st in self.stages:                               # upward
+        for k, st in enumerate(self.stages, 1):              # upward
             if st['merge'] is not None:
+                t0 = P.start()
                 f = {A: torch.cat([f[a] for a in ch], 0) for A, ch, _ in st['merge']}
+                P.stop(k, 'up: cat (merge)', t0, len(st['merge']))
             y = {}
+            tl = tm = 0.
+            nl = ne_l = nm = ne_m = 0
             for e, LU, piv, Wl, Are in st['elim']:
+                t1 = P.start()
                 y[e] = torch.linalg.lu_solve(cast(LU), piv, f.pop(e))
+                t2 = P.start()
                 for a, blk in Are:
                     f[a] = f[a] - cast(blk) @ y[e]
+                    nm += 1; ne_m += blk.numel()
+                t3 = P.start()
+                tl += t2 - t1; tm += t3 - t2; nl += 1; ne_l += LU.numel()
+            if P.on:
+                P.stop(k, 'up: lu_solve (A_ee^-1)', time.perf_counter() - tl, nl, ne_l)
+                P.stop(k, 'up: A_re matvec', time.perf_counter() - tm, nm, ne_m)
             ys.append(y)
         u = {}
-        for st, y in zip(reversed(self.stages), reversed(ys)):     # downward
+        for k, (st, y) in zip(range(len(self.stages), 0, -1),
+                              zip(reversed(self.stages), reversed(ys))):     # downward
+            t0 = P.start()
+            nc = ne = 0
             for e, LU, piv, Wl, Are in st['elim']:
                 ue = y[e]
                 for bb, blk in Wl:
                     ue = ue - cast(blk) @ u[bb]
+                    nc += 1; ne += blk.numel()
                 u[e] = ue
+            P.stop(k, 'down: W matvec', t0, nc, ne)
             if st['merge'] is not None:
+                t0 = P.start()
                 uc = {}
                 for A, ch, sizes in st['merge']:
                     for a, part in zip(ch, torch.split(u[A], sizes, dim=0)):
                         uc[a] = part
                 u = uc
-        return self._out(u, nrhs, dt, vec)
+                P.stop(k, 'down: split', t0, len(st['merge']))
+        t0 = P.start()
+        out = self._out(u, nrhs, dt, vec)
+        P.stop('-', 'out scatter', t0, len(self.leaf_idx))
+        self.last_profile = P.report(self.name, [
+            'rhs gather', 'up: cat (merge)', 'up: lu_solve (A_ee^-1)', 'up: A_re matvec',
+            'down: W matvec', 'down: split', 'out scatter'])
+        return out
