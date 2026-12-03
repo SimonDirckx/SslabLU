@@ -128,8 +128,9 @@ class HSOMS2D:
     backend    : 'torch' (block-sparse dense kernels, nd_torch; default) or
                  'scipy' (the sparse implementation below).
     device     : torch device for backend='torch'.
-    expl_inverse : torch backend: apply D^{-1} in the solve as stored explicit
-                 inverses (faster, less stable near resonances; default False).
+    expl_inverse : torch backend: apply D^{-1} as explicit inverses (matrix
+                 products) in both the factorization and the solve instead of
+                 through LU factors (faster, less stable near resonances; default False).
     dbg        : > 0 prints per-stage statistics and checks the identity
                  diagonals (S_ee = I, and S^(L-1) = I at the top).
 

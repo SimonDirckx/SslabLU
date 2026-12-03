@@ -314,11 +314,13 @@ class NormalizedNDTorch(_TorchND):
     Normalized nested dissection (see nd_core.NormalizedND) in torch.
     u = self.solve(b), b (n,) or (n, nrhs) numpy; returns numpy.
 
-    expl_inverse : False (default): the solve applies D^{-1} by triangular solves
-                   with the stored LU factors.  True: it stores D^{-1} explicitly
-                   (formed from the LU) and applies it with torch.bmm, which is
-                   faster but less stable when D is ill-conditioned (near
-                   resonances).  The factorization itself always uses the LU.
+    expl_inverse : False (default): D^{-1} is applied through the LU factors of D
+                   everywhere (panel normalization D^{-1} T in the factorization,
+                   triangular solves in the solve).  True: D^{-1} is formed
+                   explicitly from the LU and applied by matrix products
+                   everywhere (D^{-1} @ T in the factorization, torch.bmm in the
+                   solve): faster, but not backward stable, so less accurate when
+                   D is ill-conditioned (near resonances).
     """
 
     def __init__(self, S, dof_first, dof_iface, L, device='cpu', dbg=0, name="NND-torch",
@@ -367,16 +369,17 @@ class NormalizedNDTorch(_TorchND):
                 D = panel.pop(A, None)
                 eye = torch.eye(sA, dtype=dt, device=dev)
                 LU, piv = torch.linalg.lu_factor(eye if D is None else D + eye)
+                if expl_inverse:                      # D^{-1} from the LU, used everywhere below
+                    Dinv = torch.linalg.lu_solve(LU, piv, eye)
+                    del LU, piv
                 Bs = list(panel)
                 if Bs:
-                    X = torch.linalg.lu_solve(LU, piv, torch.cat([panel[B] for B in Bs], 1))
+                    TA = torch.cat([panel[B] for B in Bs], 1)
+                    X = Dinv @ TA if expl_inverse else torch.linalg.lu_solve(LU, piv, TA)
                     rows[A] = dict(zip(Bs, torch.split(X, [panel[B].shape[1] for B in Bs], dim=1)))
                 else:
                     rows[A] = {}
-                if expl_inverse:                      # D^{-1} for the solve, from the LU
-                    norm.append((torch.linalg.lu_solve(LU, piv, eye), dofs[A]))
-                else:
-                    norm.append((LU, piv, dofs[A]))
+                norm.append((Dinv, dofs[A]) if expl_inverse else (LU, piv, dofs[A]))
             self.stages.append(dict(up=_stack_matvecs(up, dev),
                                     norm=_stack_inverses(norm, dev) if expl_inverse
                                     else _stack_lus(norm, dev),

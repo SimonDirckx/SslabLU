@@ -82,8 +82,8 @@ parser.add_argument("--repeat-solve", type=int, default=1,
                     help="number of timed solves per method; each time is printed and the "
                          "median is reported in the table")
 parser.add_argument("--expl-inverse", action="store_true",
-                    help="HSOMS solve applies D^-1 as stored explicit inverses (torch.bmm) "
-                         "instead of LU triangular solves")
+                    help="HSOMS applies D^-1 as explicit inverses (matrix products) in the "
+                         "factorization and the solve, instead of through LU factors")
 parser.add_argument("--compare-scipy", action="store_true",
                     help="also factor with the scipy backend and report the difference "
                          "(small cases only)")

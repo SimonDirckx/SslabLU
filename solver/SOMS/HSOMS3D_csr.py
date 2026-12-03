@@ -45,8 +45,9 @@ def HSOMS3D(Sii, XY, nbx, nby, nbz, lengths=(1., 1., 1.), first=0, backend='torc
                default) or 'scipy' (nd_core.NormalizedND).
     device   : torch device for backend='torch' ('cpu', 'cuda', ...).
     keep_systems : keep S^(k) of every stage (scipy backend only).
-    expl_inverse : torch backend: apply D^{-1} in the solve as stored explicit
-               inverses (faster, less stable near resonances; default False).
+    expl_inverse : torch backend: apply D^{-1} as explicit inverses (matrix
+               products) in both the factorization and the solve instead of
+               through LU factors (faster, less stable near resonances; default False).
 
     Returns the factorization H;  u_i = H.solve(rhs).
     """
