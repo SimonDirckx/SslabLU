@@ -58,6 +58,9 @@ parser.add_argument("--unweighted", action="store_true", help="SOMS with the unw
 parser.add_argument("--face-avg", action="store_true",
                     help="SOMS HPS-style lift: each domino face lifted on its own, shared "
                          "edge/corner nodes averaged (needed for --p-cheb-const > 0)")
+parser.add_argument("--edge-deriv", action="store_true",
+                    help="SOMS joint E^+ lift with Cheb-vs-Gauss in-plane edge-normal derivative "
+                         "rows (removes the null space for --p-cheb-const <= 2)")
 parser.add_argument("--solver", choices=["mumps", "nd"], default="mumps",
                     help="direct solver for both systems: MUMPS (default) or nested dissection "
                          "(HSOMS3D / HHPS3D; nb must be a power of 2)")
@@ -149,7 +152,7 @@ Sii, Sib, _, XY_s, Ii_s, Ib_s = soms3d.SOMS_solver_sparse(
     p, p, p, nb, nb, nb, 1., 1., 1.,
     coeffs={'c11': 1., 'c22': 1., 'c33': 1., 'c': kh**2}, ct_pde=True,
     p_cheb_const=args.p_cheb_const, p_factor=args.p_factor,
-    weighted=not args.unweighted, face_avg=args.face_avg)
+    weighted=not args.unweighted, face_avg=args.face_avg, edge_deriv=args.edge_deriv)
 t_build = time.time() - tic
 lift = soms3d.SOMS_solver_sparse.lift_info[0]
 rhs = -(Sib @ u_exact(XY_s[Ib_s]))
@@ -165,7 +168,8 @@ results['SOMS'] = dict(n=Sii.shape[0], nnz=Sii.nnz, build=t_build, analysis=t_an
 if args.face_avg:
     print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift, face-averaged) done")
 else:
-    print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift) done; "
+    print(f"SOMS ({'unweighted' if args.unweighted else 'weighted'} lift"
+          f"{', edge-deriv' if args.edge_deriv else ''}) done; "
           f"E {lift['shape_E']}, rank {lift['rank']}, nullity {lift['nullity']}")
 del ctx
 

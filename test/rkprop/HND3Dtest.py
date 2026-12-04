@@ -72,6 +72,9 @@ parser.add_argument("--unweighted", action="store_true", help="SOMS with the unw
 parser.add_argument("--face-avg", action=argparse.BooleanOptionalAction, default=True,
                     help="SOMS face-averaged lift (default on; --no-face-avg = joint E^+ lift, "
                          "rank deficient for --p-cheb-const > 0)")
+parser.add_argument("--edge-deriv", action="store_true",
+                    help="with --no-face-avg: add Cheb-vs-Gauss in-plane edge-normal derivative "
+                         "rows to E^+ (removes the null space for --p-cheb-const <= 2)")
 parser.add_argument("--backend", choices=["torch", "scipy"], default="torch",
                     help="factorization backend (default torch: block-sparse dense kernels)")
 parser.add_argument("--device", default="cpu", help="torch device, e.g. cpu or cuda")
@@ -95,7 +98,7 @@ print(f"3D Helmholtz kh = {kh:g}, {nb}^3 boxes, p = {p} "
       f"(~{p*nb/(kh/(2*np.pi)):.1f} skeleton pts / wavelength)")
 pc_, nl_ = grid_counts(p, args.p_cheb_const, args.p_factor)
 print(f"SOMS domino grid {pc_} x {pc_} x {nl_} (over 2 boxes), "
-      f"{'face-averaged' if args.face_avg else 'joint E^+'} lift; HPS {p} x {p} Gauss faces (c12 = 0)")
+      f"{'face-averaged' if args.face_avg else 'joint E^+'}{' + edge-deriv' if args.edge_deriv else ''} lift; HPS {p} x {p} Gauss faces (c12 = 0)")
 print(f"backend {args.backend}" + (f" on {args.device}" if args.backend == 'torch' else "")
       + (f", torch threads {torch.get_num_threads()}" if args.backend == 'torch' else ""))
 print("=" * 72)
@@ -173,7 +176,8 @@ Sii, Sib, _, XY, Ii, Ib = SOMS_solver_sparse(p, p, p, nb, nb, nb,
                                              p_cheb_const=args.p_cheb_const,
                                              p_factor=args.p_factor,
                                              weighted=not args.unweighted,
-                                             face_avg=args.face_avg, dbg=args.dbg)
+                                             face_avg=args.face_avg, edge_deriv=args.edge_deriv,
+                                             dbg=args.dbg)
 t_asm = time.time() - tic
 Hs = HSOMS3D(Sii, XY[Ii], nb, nb, nb, backend=args.backend, device=args.device, dbg=args.dbg,
              expl_inverse=args.expl_inverse)
