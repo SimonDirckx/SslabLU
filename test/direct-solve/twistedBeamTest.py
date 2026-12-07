@@ -102,6 +102,20 @@ def bfield(p,kh):
 param_geom = beam.param_geom(jax_avail=False,torch_avail=True,hpsalt=True)
 Helm = param_geom.transform_helmholtz_pdo(bfield,kh)
 
+# hpsmultidomain's transform_helmholtz_pdo forms the mixed coefficients with
+# np.multiply, which fails on CUDA tensors (reduced_gpu).  Same coefficients,
+# 2 sum_k dy_i/dz_k dy_j/dz_k, with device-agnostic products.
+_dy = dict(zip(["y1_d1", "y1_d2", "y1_d3", "y2_d1", "y2_d2", "y2_d3", "y3_d1", "y3_d2", "y3_d3"],
+               param_geom.yy_deriv[:9]))
+def _mixed(i, j):
+    pairs = [(_dy[f"y{i}_d{k}"], _dy[f"y{j}_d{k}"]) for k in (1, 2, 3)]
+    pairs = [(f, g) for f, g in pairs if f is not None and g is not None]
+    def cij(xx):
+        yy = param_geom.parameter_map(xx)
+        return sum(2*f(yy)*g(yy) for f, g in pairs)
+    return cij if pairs else None
+Helm.c12, Helm.c13, Helm.c23 = _mixed(1, 2), _mixed(1, 3), _mixed(2, 3)
+
 # nsrc point sources in PHYSICAL space, a distance in [rmin, rmax] from the
 # beam axis (y, z) = (1/2, 1/2), x in [0, L]; weights in [-1, 1]
 rng = np.random.default_rng(args.seed)
