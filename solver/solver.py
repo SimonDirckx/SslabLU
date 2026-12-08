@@ -868,6 +868,41 @@ class solverWrapper:
                 # the ops object stays alive through body_reducer; drop its Aii
                 # reference so the matrix goes with this wrapper when oms slims it
                 solver.Aii = None
+        elif self.type=='soms':
+            # SOMS3D slab: ord = Legendre face nodes per direction, a = half
+            # box widths (as for 'hpsalt'), so the tiling is box / (2a).
+            # PDE: PDO_3d (as for 'hpsalt') or a SOMS coefficient dict.
+            from solver.SOMS.somsSolver import somsSolver
+            if self.opts.problem_type != 'Dirichlet':
+                raise ValueError("'soms' supports problem_type='Dirichlet' only")
+            tic = time()
+            box = np.asarray(geom, dtype=np.float64)
+            ext = box.max(axis=0) - box.min(axis=0)
+            nb = ext / (2*np.asarray(self.a, dtype=np.float64))
+            tiling = np.rint(nb).astype(np.int64)
+            if np.any(np.abs(nb - tiling) > 1e-8*np.maximum(1., nb)) or np.any(tiling < 1):
+                raise ValueError("'soms': slab extent %s is not a whole number "
+                                 "of boxes of width 2a = %s"
+                                 % (ext.tolist(), (2*np.asarray(self.a)).tolist()))
+            solver = somsSolver(PDE, box, self.ord, tuple(int(n) for n in tiling),
+                                verbose=verbose)
+            self.solver=solver
+            self.constructed=True
+            print("A constructed in ",time()-tic,"s")
+            self.XX  = solver.XX
+            self.Ii  = solver._Ji
+            self.Ib  = solver._Jx
+            self.Aib = solver.Aix
+            self.Abi = solver.Axi
+            self.Abb = solver.Axx
+            self.Aii = solver.Aii
+            if compute_inverse:
+                tic      = time()
+                self.solver_ii = self._factor_mumps(self.Aii, verbose)
+                toc      = time() - tic
+                print("\t Toc construct Aii inverse %5.2f s "
+                      "(analysis %5.2f s, factor %5.2f s)"
+                      % (toc, self.time_analysis, self.time_factor)) if verbose else None
         elif self.type=='spectral':
             geomSpectral = convertGeom(self.opts,geom)
             solver = spectral(PDE, geomSpectral, self.ord)

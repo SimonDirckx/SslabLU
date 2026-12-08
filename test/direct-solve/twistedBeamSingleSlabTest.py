@@ -3,7 +3,8 @@ HBS compression of the slab maps of ONE double slab: twisted beam vs cuboid.
 
 For each geometry, the overlapping slab decomposition (Ns single slabs, Ns - 1
 double slabs) is set up as in twistedBeamTest.py, but only the reference
-(interior) double slab is discretized, through oms.py's own construction
+(interior) double slab is discretized, with SOMS (solver type 'soms', p x p
+Legendre nodes per face), through oms.py's own construction
 (stiff_mat_const reference slab: oms._reference_faces).  Its two slab maps
 
     K_l : left face  (x = c - H) -> central interface (x = c)
@@ -15,11 +16,10 @@ oms does, for every rank given.
 
 Geometries (--geometry, default both, run side by side):
   twisted : the twisted beam [0,L] x [0,1] x [0,1], Helmholtz transformed to
-            the reference box (mixed terms -> Gauss-Legendre faces)
+            the reference box
   cuboid  : the untransformed cuboid [0,L] x [0,1] x [0,1] (geom_3D/cuboid.py),
-            plain Helmholtz; c12 = 0 is passed so that HPS uses the same
-            Gauss-Legendre faces, hence the same nodes in the same order
-Same Ns, p, HPS leaves, kh, ranks, HBS leaf size and probe vectors for both.
+            plain Helmholtz; same SOMS nodes in the same order
+Same Ns, p, SOMS boxes, kh, ranks, HBS leaf size and probe vectors for both.
 
 Reported per geometry and map:
   * sizes, and whether source and target points line up: the HBS tree is
@@ -70,11 +70,11 @@ from geometry.geom_3D.cuboid import Cuboid
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--p", type=int, default=10,
-                    help="Gauss-Legendre interface nodes per face direction; HPS leaf order p+1 (default 10)")
+                    help="SOMS Legendre nodes per face direction (default 10)")
 parser.add_argument("--Ns", type=int, default=128,
                     help="number of single slabs; H = L/Ns (default 128)")
 parser.add_argument("--nleaf", type=int, nargs=3, default=[2, 32, 32], metavar=("NX", "NY", "NZ"),
-                    help="HPS leaves per double slab in x, y, z (default 2 32 32)")
+                    help="SOMS boxes per double slab in x, y, z (default 2 32 32)")
 parser.add_argument("--rk", type=int, nargs="+", default=[100, 200, 400],
                     help="HBS rank(s); several values give a convergence sweep (default 100 200 400)")
 parser.add_argument("--leaf-size", type=int, default=None,
@@ -88,7 +88,7 @@ parser.add_argument("--side", choices=["l", "r", "both"], default="both", help="
 parser.add_argument("--nprobe", type=int, default=20, help="random probe vectors for the errors (default 20)")
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu",
-                    help="HPS leaf computations on cuda (reduced_gpu) or cpu (default: cuda if available)")
+                    help="unused: the SOMS discretization runs on the cpu (kept for existing command lines)")
 args = parser.parse_args()
 
 np.random.seed(args.seed)
@@ -123,12 +123,11 @@ def twisted_pdo():
     return Helm
 
 # --------------------------------------------------------------------------
-# Cuboid: plain Helmholtz, c12 = 0 only to select Gauss-Legendre faces
+# Cuboid: plain Helmholtz
 # --------------------------------------------------------------------------
 def cuboid_pdo():
     one = lambda xx: torch.ones_like(xx[:, 0])
-    zero = lambda xx: torch.zeros_like(xx[:, 0])
-    return hps_pdo.PDO_3d(c11=one, c22=one, c33=one,c12=zero,
+    return hps_pdo.PDO_3d(c11=one, c22=one, c33=one,
                           c=lambda xx: -kh*kh*torch.ones_like(xx[:, 0]))
 
 cuboid = Cuboid(args.L, 1., 1.)
@@ -148,18 +147,15 @@ H = args.L/args.Ns
 p = args.p
 nleaf = np.array(args.nleaf)
 a = np.array([2*H, 1., 1.])/(2*nleaf)
-p_disc = p + 2                      # Gauss-Legendre faces (mixed terms): q = p
 leaf_size = 8*p*p if args.leaf_size is None else args.leaf_size
-reduced_gpu = torch.device(args.device).type == 'cuda'
-opts = solverWrap.solverOptions('hpsalt', [p_disc]*3, a, reduced_gpu=reduced_gpu,
-                                use_ctxT=False, mumps_stats=True)
+opts = solverWrap.solverOptions('soms', [p]*3, a, use_ctxT=False, mumps_stats=True)
 
 print(f"L = {args.L:g}, cross-section 1 x 1; kh = {kh:g} (wavelength {2*np.pi/kh:.4f})")
 print(f"twisted beam: nrot = {beam.nrot:g} (kappa = {beam.kappa:.4f}); "
       f"twist over H: kappa H = {np.degrees(beam.kappa*H):.3f} deg")
 print(f"Ns = {args.Ns} single slabs (H = {H:.6g}), {args.Ns-1} double slabs")
-print(f"HPS leaves per double slab {tuple(int(n) for n in nleaf)}, leaf order {p_disc}, "
-      f"{p}x{p} Gauss-Legendre nodes per face; device {args.device}")
+print(f"SOMS boxes per double slab {tuple(int(n) for n in nleaf)}, "
+      f"{p}x{p} Legendre nodes per face")
 print(f"HBS: leaf size {leaf_size}, ranks {args.rk}; geometries {geometries}")
 
 

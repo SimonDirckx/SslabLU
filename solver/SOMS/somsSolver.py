@@ -25,6 +25,8 @@ The PDE is SOMS's own coefficient dict
 with keys 'c11', 'c12', 'c13', 'c21', 'c22', 'c23', 'c31', 'c32', 'c33',
 'c1', 'c2', 'c3', 'c'.  Each value is a real scalar or a vectorized callable
 f(x, y, z) of numpy arrays in GLOBAL coordinates.  Missing keys are zero.
+An hpsmultidomain PDO_3d (torch callables of an (N, 3) tensor, as used by
+the 'hpsalt' solver type) is accepted too and converted by pdo_to_soms.
 """
 
 from collections.abc import Mapping
@@ -82,16 +84,72 @@ def _shifted_coeff(f, lo):
     return g
 
 
+# (hpsmultidomain key, SOMS key, sign) for SOMS L = -L_hps; see pdo_to_soms
+_PDO_TERMS = (('c11', 'c11', 1.), ('c22', 'c22', 1.), ('c33', 'c33', 1.),
+              ('c12', 'c12', 1.), ('c13', 'c13', 1.), ('c23', 'c23', 1.),
+              ('c1', 'c1', -1.), ('c2', 'c2', -1.), ('c3', 'c3', -1.),
+              ('c', 'c', -1.))
+
+
+def _is_pdo(pde):
+    return not isinstance(pde, Mapping) and all(
+        hasattr(pde, k) for k in ('c11', 'c22', 'c33'))
+
+
+def _torch_coeff(f, sign):
+    """hpsmultidomain coefficient f(xx), xx a (N, 3) torch tensor, as the
+    SOMS callable g(x, y, z) of numpy arrays, times sign."""
+    import torch
+
+    def g(x, y, z):
+        x = np.asarray(x, dtype=np.float64)
+        xx = torch.from_numpy(np.stack([x.ravel(),
+                                        np.asarray(y, np.float64).ravel(),
+                                        np.asarray(z, np.float64).ravel()], 1))
+        v = f(xx)
+        v = v.detach().cpu().numpy() if hasattr(v, 'detach') else np.asarray(v)
+        return sign * np.broadcast_to(v, x.size).reshape(x.shape)
+    return g
+
+
+def pdo_to_soms(pdo):
+    """
+    hpsmultidomain PDO_3d -> SOMS coefficient dict.
+
+    hpsmultidomain:  L u = -(c11 u_xx + c22 u_yy + c33 u_zz
+                             + c12 u_xy + c13 u_xz + c23 u_yz)
+                           + c1 u_x + c2 u_y + c3 u_z + c u
+    SOMS:            L u =  sum_ij c_ij d_i d_j u + sum_i c_i d_i u + c u
+
+    SOMS gets -L_hps: second-order coefficients unchanged (the mixed term
+    as c_ij with i < j only), first- and zeroth-order ones negated.  The
+    Dirichlet maps are the same for L and -L.
+    """
+    out = {}
+    for k_hps, k_soms, sign in _PDO_TERMS:
+        f = getattr(pdo, k_hps, None)
+        if f is None:
+            continue
+        if not callable(f):
+            out[k_soms] = sign * float(f)
+        else:
+            out[k_soms] = _torch_coeff(f, sign)
+    return out
+
+
 def local_coeffs(pde, lo):
     """
-    SOMS coefficient dict -> the dict SOMS_solver_sparse is called with:
+    SOMS coefficient dict, or an hpsmultidomain PDO_3d (converted with
+    pdo_to_soms) -> the dict SOMS_solver_sparse is called with:
     scalars unchanged (as float), callables shifted to global coordinates.
     Returns (coeffs, all_constant).
     """
+    if _is_pdo(pde):
+        pde = pdo_to_soms(pde)
     if not isinstance(pde, Mapping):
         raise TypeError(
-            "solver type 'soms' takes the SOMS coefficient dict as its PDE "
-            "(keys %s), got %s" % (", ".join(COEFF_KEYS), type(pde).__name__))
+            "solver type 'soms' takes a PDO_3d or the SOMS coefficient dict "
+            "as its PDE (keys %s), got %s" % (", ".join(COEFF_KEYS), type(pde).__name__))
     unknown = sorted(set(pde) - set(COEFF_KEYS))
     if unknown:
         raise KeyError("unknown SOMS coefficient key(s) %s; valid keys: %s"
