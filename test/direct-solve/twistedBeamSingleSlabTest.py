@@ -18,7 +18,9 @@ Geometries (--geometry, default both, run side by side):
   twisted : the twisted beam [0,L] x [0,1] x [0,1], Helmholtz transformed to
             the reference box
   cuboid  : the untransformed cuboid [0,L] x [0,1] x [0,1] (geom_3D/cuboid.py),
-            plain Helmholtz; same SOMS nodes in the same order
+            plain Helmholtz with constant coefficients (SOMS constant-
+            coefficient path); same SOMS nodes in the same order
+            (--geometry cuboid runs this beam only)
 Same Ns, p, SOMS boxes, kh, ranks, HBS leaf size and probe vectors for both.
 
 Reported per geometry and map:
@@ -63,7 +65,6 @@ import torch
 import solver.solver as solverWrap
 import matAssembly.matAssembler as mA
 import multislab.oms as oms
-import solver.hpsmultidomain.hpsmultidomain.pdo as hps_pdo
 import geometry.geom_3D.twistedBeam as beam
 from geometry.geom_3D.cuboid import Cuboid
 
@@ -123,12 +124,12 @@ def twisted_pdo():
     return Helm
 
 # --------------------------------------------------------------------------
-# Cuboid: plain Helmholtz
+# Cuboid: plain Helmholtz with constant coefficients, as a SOMS coefficient
+# dict (L u = u_xx + u_yy + u_zz + kh^2 u), so SOMS takes its constant-
+# coefficient path (one local map per direction)
 # --------------------------------------------------------------------------
 def cuboid_pdo():
-    one = lambda xx: torch.ones_like(xx[:, 0])
-    return hps_pdo.PDO_3d(c11=one, c22=one, c33=one,
-                          c=lambda xx: -kh*kh*torch.ones_like(xx[:, 0]))
+    return {'c11': 1., 'c22': 1., 'c33': 1., 'c': kh*kh}
 
 cuboid = Cuboid(args.L, 1., 1.)
 setups = {
