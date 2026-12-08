@@ -173,7 +173,7 @@ class matAssembler:
 
             HBSmat = HBStorch.HBSMAT(device=device,tree=self.matOpts.tree,quad=quad)
             rk, halt = self.matOpts.maxRank, self.matOpts.halt
-            s = max(2*rk,self.matOpts.leaf_size)+rk + 200
+            s = max(2*rk,self.matOpts.leaf_size)+rk + 500
             if halt:
                 # the dense root is fitted as D = Y Om^+ from the same s
                 # columns, so s must exceed its size (plus oversampling)
