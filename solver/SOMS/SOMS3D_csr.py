@@ -92,25 +92,27 @@ def _svd_interp(E_src, E_tgt):
 # ---------------------------------------------------------------------------
 # Domino grids:  p_cheb = p + p_cheb_const across the merge, n_long = the odd
 # integer nearest p_factor * p_cheb along it (odd -> the interface is a grid
-# plane).  p_cheb_const = 0, p_factor = sqrt(2) is the original SOMS3D grid.
+# plane).  p_cheb_const = 0, p_factor = sqrt(2) is the original SOMS3D grid;
+# the default is p_cheb_const = P_CHEB_CONST = 2.
 # ---------------------------------------------------------------------------
 
 P_FACTOR = np.sqrt(2.0)
+P_CHEB_CONST = 2
 
 
-def grid_counts(p, p_cheb_const=0, p_factor=P_FACTOR):
+def grid_counts(p, p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR):
     """(p_cheb, n_long) for p Gauss nodes per face direction."""
     pc = p + p_cheb_const
     nl = max(2 * int(np.round((p_factor * pc - 1) / 2)) + 1, 3)
     return pc, nl
 
 
-def _short_grid(p, scl, p_cheb_const=0):
+def _short_grid(p, scl, p_cheb_const=P_CHEB_CONST):
     """Cross-merge grid: p + p_cheb_const Cheb-with-endpoints nodes on [0, scl]."""
     return _cheb_1d(p + p_cheb_const, scl)
 
 
-def _long_grid(p, scl, p_cheb_const=0, p_factor=P_FACTOR):
+def _long_grid(p, scl, p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR):
     """Merged-direction grid on [0, 2 scl]: n_long nodes (odd, centre node).
     Returns (D, pts, n_long)."""
     nl = grid_counts(p, p_cheb_const, p_factor)[1]
@@ -126,7 +128,7 @@ def _cheb_nodes_interp(nodes, L, t):
                        chebpoly.chebvander(2 * np.asarray(t) / L - 1, n - 1))
 
 
-def _cheb_to_gauss_1d(p, scl, p_cheb_const=0):
+def _cheb_to_gauss_1d(p, scl, p_cheb_const=P_CHEB_CONST):
     """p + p_cheb_const Cheb values on [0, scl] -> p Gauss values on (0, scl)."""
     return _cheb_nodes_interp(_short_grid(p, scl, p_cheb_const)[1], scl,
                               _legendre_1d(p, scl)[0])
@@ -143,7 +145,7 @@ def _deriv_row(nodes, x0, lo, hi):
 
 
 def boundary_lift(XY, nodes, XYu, ps, scls, weighted=True, tol=1e-10,
-                  edge_deriv=False):
+                  edge_deriv=True):
     """
     Domino lift  B = E^+  (rows: the boundary grid nodes `nodes`, in that order;
     columns: the Gauss face DOFs XYu of the surrounding faces).
@@ -393,7 +395,7 @@ def interp_ops(px, py, pz, scl_x, scl_y, scl_z):
 # Merged-box operator and disjoint face partition
 # ---------------------------------------------------------------------------
 
-def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, p_cheb_const=0, p_factor=P_FACTOR):
+def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR):
     """
     Build the merged-box operator and a disjoint partition of its boundary
     Ib_dir into 6 face-blocks.
@@ -568,7 +570,7 @@ def L_op(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, p_cheb_const=0, p_factor=
 # per direction, reuse for every interior centerline face of that direction.
 # ---------------------------------------------------------------------------
 
-def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, p_cheb_const=0, p_factor=P_FACTOR):
+def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR):
     """
     Build the merged-box collocation grid in local coords and the disjoint
     boundary face partition. Returns a tuple of pure-geometry arrays.
@@ -601,7 +603,7 @@ def precompute_geometry(dir, px, py, pz, scl_x, scl_y, scl_z, p_cheb_const=0, p_
 
 
 def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None,
-                       p_cheb_const=0, p_factor=P_FACTOR):
+                       p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR):
     """
     Build the 3D first-derivative operators Dx_3d, Dy_3d, Dz_3d and only the
     mixed second-derivative operators Dij[i][j] = D_i @ D_j that the user's
@@ -666,8 +668,8 @@ def precompute_diffops(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs=None,
 
 
 def precompute_local_S_ops(dir, geom, px, py, pz, scl_x, scl_y, scl_z,
-                           p_cheb_const=0, p_factor=P_FACTOR, weighted=True,
-                           face_avg=False, edge_deriv=False):
+                           p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR, weighted=True,
+                           face_avg=False, edge_deriv=True):
     """
     The lifting matrix C_dir = E^+ (Legendre face DOFs of the surrounding faces
     -> Chebyshev values on the merged-box boundary, rows in Ibox order; see
@@ -1077,8 +1079,8 @@ def _resolve_coeffs_on_merged_box(coeffs, dir, px, py, pz,
 
 
 def local_S(dir, px, py, pz, scl_x, scl_y, scl_z, coeffs, origin=None,
-            forcing=None, check_ordering=False, p_cheb_const=0,
-            p_factor=P_FACTOR, weighted=True, face_avg=False, edge_deriv=False):
+            forcing=None, check_ordering=False, p_cheb_const=P_CHEB_CONST,
+            p_factor=P_FACTOR, weighted=True, face_avg=False, edge_deriv=True):
     """
     S_dir (and the forcing trace b_dir) for one merged box-pair, through the
     same pipeline as SOMS_solver_sparse (precompute_* + local_S_fast):
@@ -1200,7 +1202,7 @@ def _build_centerline_map(dir, XY, info, Ic_dir, Ic_edge):
 
 
 def _check_local_ordering(dir, px, py, pz, scl_x, scl_y, scl_z,
-                          S_dir, XY, cl_xy_idx, XYu, p_cheb_const=0):
+                          S_dir, XY, cl_xy_idx, XYu, p_cheb_const=P_CHEB_CONST):
     """Sanity checks on shapes and centerline ordering."""
     # Centerline face has p_a * p_b Legendre nodes
     if dir == 0:
@@ -1692,8 +1694,8 @@ def construct_SOMS_sparse(nxy, nyz, nxz, md_vec, b_vec, n_dofs, tiling,
 def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
                        coeffs=None, ct_pde=True, forcing=None,
                        dbg=0, check_ordering=False,
-                       p_cheb_const=0, p_factor=P_FACTOR, weighted=True,
-                       face_avg=False, edge_deriv=False):
+                       p_cheb_const=P_CHEB_CONST, p_factor=P_FACTOR, weighted=True,
+                       face_avg=False, edge_deriv=True):
     """
     Build the SOMS3D system Sii, Sib (and forcing trace ftild) for a general
     2nd-order elliptic PDE on the cuboid [0, Lx] x [0, Ly] x [0, Lz] tiled
@@ -1748,7 +1750,7 @@ def SOMS_solver_sparse(px, py, pz, nbx, nby, nbz, Lx=1., Ly=1., Lz=1.,
     edge_deriv : joint lift only.  True -> E^+ augmented with the edge
         derivative rows of boundary_lift (Chebyshev vs Gauss in-plane
         edge-normal derivatives), which removes the null space of E for
-        p_cheb_const <= 2; ValueError for larger surpluses.
+        p_cheb_const <= 2 (default True); ValueError for larger surpluses.
 
     Returns
     -------
