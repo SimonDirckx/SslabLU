@@ -129,7 +129,7 @@ def twisted_pdo():
 # coefficient path (one local map per direction)
 # --------------------------------------------------------------------------
 def cuboid_pdo():
-    return {'c11': 1., 'c22': 1., 'c33': 1., 'c': kh*kh}
+    return {'c11': 1., 'c22': 1., 'c33': 1.,'c': kh*kh} 
 
 cuboid = Cuboid(args.L, 1., 1.)
 setups = {
@@ -149,7 +149,7 @@ p = args.p
 nleaf = np.array(args.nleaf)
 a = np.array([2*H, 1., 1.])/(2*nleaf)
 leaf_size = 8*p*p if args.leaf_size is None else args.leaf_size
-opts = solverWrap.solverOptions('soms', [p]*3, a, use_ctxT=False, mumps_stats=True)
+opts = solverWrap.solverOptions('soms', [p]*3, a, use_ctxT=True, mumps_stats=True)
 
 print(f"L = {args.L:g}, cross-section 1 x 1; kh = {kh:g} (wavelength {2*np.pi/kh:.4f})")
 print(f"twisted beam: nrot = {beam.nrot:g} (kappa = {beam.kappa:.4f}); "
@@ -207,6 +207,7 @@ for geo in geometries:
     dSlabs, connectivity, Hg = S["dslabs"](args.Ns)
     assert np.isclose(Hg, H)
     print(f"\n" + "#"*78 + f"\n# {geo.upper()}\n" + "#"*78)
+    print("PDO dict = ",S["pdo"])
     OMS = oms.oms(dSlabs, S["pdo"](), S["gb"], opts, connectivity, stiff_mat_const=True,
                   constructHBS=True, keepLU=False, keepDense=False)
     tic = time.time()

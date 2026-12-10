@@ -1,0 +1,467 @@
+PETSC IMPORTED
+PETSC IMPORTED
+stellarator test/direct-solve/Poisson-Boltzmann/wout_csx.nc: L = 1.6048, Ns = 64, H = 0.0251, s = 0.55, Rc = 0.1539
+Lam given per minor radius a = 0.1392: code Lam = Lam / a
+fine  : n=8 m=2 nz=2 p=(10, 10, 10) per slab, interface dofs 8192, total 524288
+coarse: periodic, n=4 m=1 axial leaves=64 p=(6, 6, 6)
+rough memory: leaf factors 68.7 GB total (+ MUMPS factors + HBS blocks)
+--Interp_mat has GtC condition number 1.32054, CtG condition number 4.25343e+00, and time to calculate      0.01464
+--Interp_mat has GtC condition number 1.32054, CtG condition number 4.25343e+00, and time to calculate      0.01003
+--Interp_mat has GtC condition number 1.32054, CtG condition number 4.25343e+00, and time to calculate      0.01000
+--Interp_mat has GtC condition number 1.32054, CtG condition number 4.25343e+00, and time to calculate      0.00947
+--Interp_mat has GtC condition number 1.32054, CtG condition number 4.25343e+00, and time to calculate      0.00952
+coarse geometry: 11.93s, N_skel 90112 (periodic: Ib = wall only, 16384 dofs)
+red-black ranks per stage [50, 100, 150, 200, 250, 300] (HBS leaf size 512); variants: coarse, schwarz, dh
+== manufactured phi* = 3 [-(1-psi) + 0.5 H] + 0.2 (1-psi) Re[w^2 e^{-i 1 zeta}], H = (1 + tanh((psi - 0.7)/0.1))/2;  N = 1 - psi, tau = 1 - 0 psi, phi_b = 0, Lam = 143.704  (Lam a = 20, (Lam a)^2 = 400)
+    coarse Newton Lam=1      step  1  inc 2.46e+00
+    coarse Newton Lam=1      step  2  inc 2.98e-03
+    coarse Newton Lam=1      step  3  inc 8.20e-10
+    coarse Newton Lam=1      step  4  inc 1.95e-14
+    coarse Newton Lam=3      step  1  inc 4.81e-03
+    coarse Newton Lam=3      step  2  inc 5.02e-08
+    coarse Newton Lam=3      step  3  inc 2.31e-14
+    coarse Newton Lam=10     step  1  inc 5.16e-02
+    coarse Newton Lam=10     step  2  inc 6.07e-05
+    coarse Newton Lam=10     step  3  inc 6.69e-11
+    coarse Newton Lam=30     step  1  inc 2.97e-01
+    coarse Newton Lam=30     step  2  inc 1.30e-02
+    coarse Newton Lam=30     step  3  inc 1.71e-05
+    coarse Newton Lam=30     step  4  inc 2.61e-11
+    coarse Newton Lam=100    step  1  inc 5.99e-01
+    coarse Newton Lam=100    step  2  inc 1.93e-01
+    coarse Newton Lam=100    step  3  inc 1.19e-02
+    coarse Newton Lam=100    step  4  inc 3.46e-05
+    coarse Newton Lam=100    step  5  inc 2.59e-10
+    coarse Newton Lam=100    step  6  inc 2.75e-14
+    coarse Newton Lam=143.704 step  1  inc 2.15e-01
+    coarse Newton Lam=143.704 step  2  inc 1.69e-02
+    coarse Newton Lam=143.704 step  3  inc 9.99e-05
+    coarse Newton Lam=143.704 step  4  inc 3.02e-09
+    coarse Newton Lam=143.704 step  5  inc 2.80e-14
+  coarse: 25 Newton steps, 53.06s (set_c 0.71s, factor 1.26s, solve 0.08s per step); phi in [-2.985, 1.549]; err vs phi* 1.17e+00
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03921
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03466
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03406
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03443
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03294
+A constructed in  12.302266120910645 s
+compression time =  1.4425594806671143
+LEFT ERR =  0.17970098995238584
+compression time =  1.2361271381378174
+RIGHT ERR =  0.1816633052988105
+overlapping slab  1  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.04218
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03355
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03408
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03341
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03305
+A constructed in  12.28501272201538 s
+compression time =  1.2538692951202393
+LEFT ERR =  0.17327194713849223
+compression time =  1.2227389812469482
+RIGHT ERR =  0.18132494475428304
+overlapping slab  2  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.04124
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03428
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03481
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03468
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03420
+A constructed in  12.339153528213501 s
+compression time =  1.2236835956573486
+LEFT ERR =  0.17173311944410724
+compression time =  1.2198426723480225
+RIGHT ERR =  0.17814606956435097
+overlapping slab  3  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03901
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03563
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03540
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03453
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03531
+A constructed in  12.054298162460327 s
+compression time =  1.228229284286499
+LEFT ERR =  0.16848334748486524
+compression time =  1.2255077362060547
+RIGHT ERR =  0.17680762660111504
+overlapping slab  4  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03492
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03522
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03409
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03376
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03374
+A constructed in  11.99818730354309 s
+compression time =  1.2344427108764648
+LEFT ERR =  0.16958986086974384
+compression time =  1.2206528186798096
+RIGHT ERR =  0.17337969477155343
+overlapping slab  5  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03610
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03558
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03545
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03386
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03431
+A constructed in  12.203396320343018 s
+compression time =  1.2274107933044434
+LEFT ERR =  0.1731536932130505
+compression time =  1.2201831340789795
+RIGHT ERR =  0.1687017320441364
+overlapping slab  6  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03434
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03517
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03503
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03395
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03402
+A constructed in  11.921981811523438 s
+compression time =  1.2227468490600586
+LEFT ERR =  0.17073406487800358
+compression time =  1.2140905857086182
+RIGHT ERR =  0.16730692283388512
+overlapping slab  7  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03673
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03475
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03395
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03521
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03396
+A constructed in  11.794415473937988 s
+compression time =  1.2128510475158691
+LEFT ERR =  0.16391166349519568
+compression time =  1.220618724822998
+RIGHT ERR =  0.16429693302483206
+overlapping slab  8  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03503
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03478
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03498
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03402
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03445
+A constructed in  11.880224466323853 s
+compression time =  1.250169038772583
+LEFT ERR =  0.1621973872507596
+compression time =  1.2106812000274658
+RIGHT ERR =  0.16167627062309123
+overlapping slab  9  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03459
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03481
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03482
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03457
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03456
+A constructed in  12.215686798095703 s
+compression time =  1.2196545600891113
+LEFT ERR =  0.15857050894602795
+compression time =  1.2271451950073242
+RIGHT ERR =  0.16046598398209758
+overlapping slab  10  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03830
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03541
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03436
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03490
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03426
+A constructed in  12.584521055221558 s
+compression time =  1.2400634288787842
+LEFT ERR =  0.1612821675083344
+compression time =  1.226724624633789
+RIGHT ERR =  0.16143819751999533
+overlapping slab  11  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03500
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.04008
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03392
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03433
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03398
+A constructed in  11.799377202987671 s
+compression time =  1.2182190418243408
+LEFT ERR =  0.16412291961106573
+compression time =  1.2249600887298584
+RIGHT ERR =  0.16946842668612033
+overlapping slab  12  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03480
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03514
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03483
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03386
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03386
+A constructed in  11.796043634414673 s
+compression time =  1.240509033203125
+LEFT ERR =  0.1718322316981364
+compression time =  1.212906837463379
+RIGHT ERR =  0.17722713110818547
+overlapping slab  13  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03342
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03446
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03429
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03399
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03417
+A constructed in  11.73497986793518 s
+compression time =  1.218017816543579
+LEFT ERR =  0.17711908109610489
+compression time =  1.2238295078277588
+RIGHT ERR =  0.18223703202320865
+overlapping slab  14  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03463
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03459
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03465
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03429
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03414
+A constructed in  11.847134351730347 s
+compression time =  1.2242460250854492
+LEFT ERR =  0.1807114803556896
+compression time =  1.228212594985962
+RIGHT ERR =  0.1833393555479237
+overlapping slab  15  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03434
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03459
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03447
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03448
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03393
+A constructed in  11.678072214126587 s
+compression time =  1.224785327911377
+LEFT ERR =  0.18781584487931474
+compression time =  1.2315654754638672
+RIGHT ERR =  0.1879902081847393
+overlapping slab  16  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03437
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03402
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03387
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03422
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03386
+A constructed in  11.873313665390015 s
+compression time =  1.227538824081421
+LEFT ERR =  0.18310126167021204
+compression time =  1.210190773010254
+RIGHT ERR =  0.17980609821931848
+overlapping slab  17  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03589
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03532
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03385
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03435
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03425
+A constructed in  11.680103540420532 s
+compression time =  1.2285089492797852
+LEFT ERR =  0.18322579786613266
+compression time =  1.2202541828155518
+RIGHT ERR =  0.17772825914548215
+overlapping slab  18  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03447
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03500
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03457
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03455
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03423
+A constructed in  11.722182989120483 s
+compression time =  1.2198443412780762
+LEFT ERR =  0.17207628574424086
+compression time =  1.2227160930633545
+RIGHT ERR =  0.17036294677884212
+overlapping slab  19  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03363
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03535
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03504
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03379
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03447
+A constructed in  11.697550535202026 s
+compression time =  1.2360038757324219
+LEFT ERR =  0.1692390241489343
+compression time =  1.2353253364562988
+RIGHT ERR =  0.16450496777626422
+overlapping slab  20  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03518
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03470
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03409
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03349
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03338
+A constructed in  11.633681297302246 s
+compression time =  1.2301833629608154
+LEFT ERR =  0.161872240099701
+compression time =  1.2333245277404785
+RIGHT ERR =  0.15891946385406633
+overlapping slab  21  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03414
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03512
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03461
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03379
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03404
+A constructed in  11.750247478485107 s
+compression time =  1.2149291038513184
+LEFT ERR =  0.15837715715156805
+compression time =  1.2214953899383545
+RIGHT ERR =  0.1582364203848485
+overlapping slab  22  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03462
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03496
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03450
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03467
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03436
+A constructed in  12.131138563156128 s
+compression time =  1.2471144199371338
+LEFT ERR =  0.15815735331009878
+compression time =  1.2207286357879639
+RIGHT ERR =  0.15953289475948715
+overlapping slab  23  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03477
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03508
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03463
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03377
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03438
+A constructed in  12.152344226837158 s
+compression time =  1.2086105346679688
+LEFT ERR =  0.16159667063366728
+compression time =  1.228203535079956
+RIGHT ERR =  0.16097673238964982
+overlapping slab  24  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03488
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03528
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03506
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03503
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03495
+A constructed in  11.779032945632935 s
+compression time =  1.2493290901184082
+LEFT ERR =  0.1689413740558104
+compression time =  1.2103939056396484
+RIGHT ERR =  0.16800459308474647
+overlapping slab  25  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03483
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03452
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03454
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03475
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03512
+A constructed in  11.781006097793579 s
+compression time =  1.2240219116210938
+LEFT ERR =  0.1741704656522478
+compression time =  1.2131130695343018
+RIGHT ERR =  0.16874510724464947
+overlapping slab  26  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03579
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03851
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03507
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03524
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03430
+A constructed in  11.989163160324097 s
+compression time =  1.2437949180603027
+LEFT ERR =  0.17499400719420108
+compression time =  1.236652135848999
+RIGHT ERR =  0.16920942620769053
+overlapping slab  27  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03524
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03528
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03440
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03492
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03474
+A constructed in  11.64942979812622 s
+compression time =  1.2266719341278076
+LEFT ERR =  0.17823284493819194
+compression time =  1.231431007385254
+RIGHT ERR =  0.1681828267487258
+overlapping slab  28  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03638
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03539
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03535
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03468
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03522
+A constructed in  11.860670804977417 s
+compression time =  1.2206251621246338
+LEFT ERR =  0.17563401475341198
+compression time =  1.2058467864990234
+RIGHT ERR =  0.1711030206292129
+overlapping slab  29  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03548
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03576
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03552
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03578
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03513
+A constructed in  11.934900283813477 s
+compression time =  1.2224900722503662
+LEFT ERR =  0.18162366321227763
+compression time =  1.215552568435669
+RIGHT ERR =  0.17346634592616195
+overlapping slab  30  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03577
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03526
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03548
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03539
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03509
+A constructed in  11.861599206924438 s
+compression time =  1.2178349494934082
+LEFT ERR =  0.18203717895169866
+compression time =  1.2131757736206055
+RIGHT ERR =  0.18069845807000856
+overlapping slab  31  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03608
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03582
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03510
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03513
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03499
+A constructed in  11.73224687576294 s
+compression time =  1.2434790134429932
+LEFT ERR =  0.18188608366398573
+compression time =  1.2243144512176514
+RIGHT ERR =  0.18290106462011216
+overlapping slab  32  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03536
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03488
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03491
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03459
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03408
+A constructed in  11.944838523864746 s
+compression time =  1.2241690158843994
+LEFT ERR =  0.1794992240793399
+compression time =  1.2076001167297363
+RIGHT ERR =  0.182597134923302
+overlapping slab  33  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03508
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03469
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03478
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03458
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03482
+A constructed in  11.642664432525635 s
+compression time =  1.2351620197296143
+LEFT ERR =  0.17545033942882846
+compression time =  1.2136380672454834
+RIGHT ERR =  0.17647209074146022
+overlapping slab  34  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03549
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03494
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03499
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03420
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03439
+A constructed in  11.840226411819458 s
+compression time =  1.22873854637146
+LEFT ERR =  0.17207114417086258
+compression time =  1.2232697010040283
+RIGHT ERR =  0.18071020576776764
+overlapping slab  35  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03530
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03633
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03490
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03500
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03471
+A constructed in  11.83072018623352 s
+compression time =  1.2156076431274414
+LEFT ERR =  0.16827985203861393
+compression time =  1.2285926342010498
+RIGHT ERR =  0.17194231369835913
+overlapping slab  36  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03500
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03514
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03478
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03478
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03519
+A constructed in  11.95449185371399 s
+compression time =  1.25325345993042
+LEFT ERR =  0.17099982686313103
+compression time =  1.2107977867126465
+RIGHT ERR =  0.1751372379905662
+overlapping slab  37  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03508
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03488
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03488
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03412
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03437
+A constructed in  12.214727401733398 s
+compression time =  1.2172966003417969
+LEFT ERR =  0.17012960812489117
+compression time =  1.216177225112915
+RIGHT ERR =  0.17086453511001695
+overlapping slab  38  of  64  done
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03591
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03482
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03393
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03409
+--Interp_mat has GtC condition number 1.51815, CtG condition number 5.51054e+00, and time to calculate      0.03442
+A constructed in  12.40708613395691 s
+compression time =  1.2403457164764404
+LEFT ERR =  0.16881851707485476
