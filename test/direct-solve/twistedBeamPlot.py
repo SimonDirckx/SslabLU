@@ -18,10 +18,12 @@ import geometry.geom_3D.twistedBeam as beam
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def eval_volume(OMS, uhat, pts, dbg=0):
+def eval_volume(OMS, uhat, pts, device='cpu', dbg=0):
     """Volume solution at reference points pts (n,3): only a covering subset
-    of the double slabs is solved, and only in the leaf boxes holding points."""
-    return interpHPSSlabs.interp(OMS, uhat, pts, dbg=dbg)
+    of the double slabs is solved, and only in the leaf boxes holding points.
+    The leaf solves run on `device` (CPU by default, whatever device the OMS
+    solve used)."""
+    return interpHPSSlabs.interp(OMS, uhat, pts, device=device, dbg=dbg)
 
 
 
@@ -55,7 +57,8 @@ class QuadFill3D(PathPatch):
 
 
 def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha=0.0,
-               face_color='0.6', fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'), dbg=0):
+               face_color='0.6', fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'),
+               device='cpu', dbg=0):
     """
     u on the planes y = .5 and z = .5 (interior solution, ppw points per
     wavelength) and the interface closest to x = L/2 (interface solution on its
@@ -81,7 +84,8 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
         ref = np.stack([beam.y1(q,False), beam.y2(q,False), beam.y3(q,False)], -1)
         refs.append(ref)
         ins.append(np.all((ref[:,1:] >= -1e-12) & (ref[:,1:] <= 1+1e-12), axis=1))
-    vals = eval_volume(OMS, uhat, np.concatenate([r_[m] for r_, m in zip(refs, ins)]), dbg=dbg)
+    vals = eval_volume(OMS, uhat, np.concatenate([r_[m] for r_, m in zip(refs, ins)]),
+                       device=device, dbg=dbg)
     Us, k = [], 0
     for Q, m in zip(planes, ins):
         U = np.full(m.shape, np.nan); U[m] = vals[k:k+m.sum()]; k += m.sum()

@@ -130,14 +130,15 @@ def _lagrange(nodes, w, t):
 # (2) skeleton -> leaf interiors, only in the selected boxes
 # --------------------------------------------------------------------------- #
 
-def _solve_boxes(st, u_i, u_b, boxes, body_load=None, offset=None):
+def _solve_boxes(st, u_i, u_b, boxes, body_load=None, offset=None, device=None):
     """
     Leaf solution of hpsalt interp state `st` in the leaf boxes `boxes`
     only: (len(boxes), p^d) values in the leaf ordering of grid_xx.
     Same arithmetic as HPS_Multidomain.solve, restricted to `boxes`.
+    device: where the leaf solves run (default: the slab solver's device).
     """
     hps = st.hps
-    device = torch.device(st.device)
+    device = torch.device(st.device if device is None else device)
     q = hps.q
     d = hps.d
     size_ext = 2*q[1] + 2*q[0] if d == 2 else \
@@ -211,7 +212,7 @@ def _interp_in_boxes(layout, F, loc_box, q):
 # --------------------------------------------------------------------------- #
 
 def interp(OMS, uhat, pts, bc=None, body_load=None, cover=None,
-           refactor="auto", return_info=False, dbg=0):
+           refactor="auto", device=None, return_info=False, dbg=0):
     """
     Volume solution of OMS at `pts` (npts, ndim), from the interface solution
     `uhat` (length Ntot).  NaN for points in no slab.
@@ -223,6 +224,10 @@ def interp(OMS, uhat, pts, bc=None, body_load=None, cover=None,
                 one of the most recent rhs is reduced anew per slab.
     cover     : slab indices to evaluate with (default: covering_slabs).
     refactor  : as in oms.reconstruct ('auto' rebuilds slabs if not kept).
+    device    : device for the leaf (box) solves, e.g. 'cpu' to keep them off
+                the GPU.  Default: the device of the local solver.  The
+                skeleton solve always uses the kept factorization, wherever
+                it lives.
     return_info: also return a dict with owner slabs, box counts and timings.
     """
     if not OMS._built:
@@ -276,7 +281,8 @@ def interp(OMS, uhat, pts, bc=None, body_load=None, cover=None,
             load = oms_mod._slab_load(solver, i, body_load, None, offset)
         u_i, u_b = OMS._local_skeleton(solver, i, uhat, bc, load)
         t1 = time.time()
-        F = _solve_boxes(st, u_i, u_b, boxes, body_load=body_load, offset=offset)
+        F = _solve_boxes(st, u_i, u_b, boxes, body_load=body_load, offset=offset,
+                         device=device)
         t2 = time.time()
 
         # (3) interpolate
