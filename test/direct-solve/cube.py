@@ -13,8 +13,7 @@ import matAssembly.matAssembler as mA
 import multislab.oms as oms
 import solver.hpsmultidomain.hpsmultidomain.pdo as pdoalt
 import time
-import geometry.geom_3D.cuboid as cuboid
-import geometry.geom_3D.twistedBeam as beam
+import geometry.geom_3D.cube as cube
 import matAssembly.HBS.HBStorch as HBStorch
 import matAssembly.HBS.HBStorch_new as HBStorch_new
 import scipy.special as special
@@ -55,7 +54,7 @@ class gmres_info(object):
         if self._disp:
             print('iter %3i\trk = %s' % (self.niter, str(rk)))
 
-kh = 12.5*2*np.pi #100 wavelengths along the beam
+kh = (30.+1e-6)*np.pi
 
 # hps form (hpsalt PDO_3d, torch points)
 def c11(p):
@@ -66,42 +65,32 @@ def c33(p):
     return torch.ones_like(p[:,2])
 def c(p):
     return -kh*kh*torch.ones_like(p[:,0])
+Helm=pdoalt.PDO_3d(c11=c11,c22=c22,c33=c33,c=c)
 
-def bfield(p,kh):
-    return -kh*kh*torch.ones_like(p[:,0])
-
-beam.set_params(8,1)
-param_geom = beam.param_geom(jax_avail=False,torch_avail=True,hpsalt=True)
-Helm = param_geom.transform_helmholtz_pdo(bfield,kh)
-
-
-rng = np.random.default_rng(0)
-src_r   = rng.uniform(1., 1.5, 10)
-src_phi = rng.uniform(0., 2*np.pi, 10)
-src = np.stack([rng.uniform(0., beam.L, 10),
-                0.5 + src_r*np.cos(src_phi),
-                0.5 + src_r*np.sin(src_phi)], axis=1)
-src_w = rng.uniform(-1., 1., 10)
+# SOMS form of the same operator, -(Delta + kh^2) u = 0.  SOMS writes
+#     L u = sum_ij c_ij d_i d_j u + sum_i c_i d_i u + c u
+# so the second-order coefficients carry the minus sign explicitly.
+# Constant scalars -> SOMS's constant-coefficient path (3 local S matrices).
+Helm_soms = {'c11': -1., 'c22': -1., 'c33': -1., 'c': -kh*kh}
 
 def bc(p):
-    # p are reference points, mapped to the beam first
-    p = p.detach().cpu().numpy() if torch.is_tensor(p) else np.asarray(p)
-    z = np.stack([beam.z1(p,False),beam.z2(p,False),beam.z3(p,False)],axis=-1)
-    u = np.zeros(z.shape[0])
-    for w, s in zip(src_w, src):
-        r = np.linalg.norm(z-s, axis=1)
-        u += w*np.cos(kh*r)/(4*np.pi*r)
-    return u
-N = 257
+    c0 = -1
+    c1 = -1
+    c2 = -1
+    r = np.sqrt((p[:,0]-c0)**2+(p[:,1]-c1)**2+(p[:,2]-c2)**2)
+    return np.cos(kh*r)/(4*np.pi*r)
+
+
+N = 17
+dSlabs,connectivity,H = cube.dSlabs(N)
 p = 12
-dSlabs,connectivity,H = beam.dSlabs(N)
 a = np.array([H/2,1/32,1/32])     # hps leaf half-widths
 
 if SOLVER == 'hps':
     p_disc = p + 2 # To handle different conventions between hps and hpsalt
     opts = solverWrap.solverOptions('hpsalt',[p_disc,p_disc,p_disc],a,reduced_gpu=True,use_ctxT=False,mumps_stats=True)
     pdo = Helm
-    gb = lambda p :beam.gb(p,jax_avail=False,torch_avail=True)
+    gb = lambda p :cube.gb(p,jax_avail=False,torch_avail=True)
 elif SOLVER == 'soms':
     # One SOMS box per hps leaf (box size 2a): 2 x 32 x 32 boxes per double
     # slab.  p Legendre points per face direction gives p*p dofs per face,
@@ -121,7 +110,7 @@ else:
     raise ValueError("SOLVER must be 'hps' or 'soms', got %r" % (SOLVER,))
 print("local solver = ", SOLVER)
 
-rk0 = 200
+rk0 = 100
 leaf_size = 8*p*p
 assembler = mA.rkHMatAssembler(leaf_size,rk0,ndim=3)
 tic_sys = time.time()
@@ -136,7 +125,7 @@ print("MUMPS COUNT = ",solverWrap.mumps_factorization_count())
 Stot_HBS = OMS.global_operator('hbs') if compare_input_hbs else None
 Ntot, nc = OMS.Ntot,OMS.nc
 print("Ntot = ", Ntot, ", nc = ", nc)
-step = 50
+step = 100
 strat = rkStrat_new.linear(rk0+step,step,skip_first_level=False)
 
 # All three preconditioners sample the same original OMS operators.
