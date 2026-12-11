@@ -1,7 +1,7 @@
 """
 Field plot of the twisted-beam OMS solution: u on the planes y = .5, z = .5
-(volume solution, evaluated with multislab.interpHPSSlabs) and x = L/2
-(interface solution on its own nodes).  Shared by twistedBeamTest.py and
+(volume solution, evaluated with multislab.interpHPSSlabs) and the interface
+closest to x = L/2 (interface solution on its own nodes).  Shared by twistedBeamTest.py and
 twistedBeamInterpTest.py.
 """
 import os
@@ -58,7 +58,8 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
                face_color='0.6', fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'), dbg=0):
     """
     u on the planes y = .5 and z = .5 (interior solution, ppw points per
-    wavelength) and x = L/2 (interface solution on its own nodes), with the
+    wavelength) and the interface closest to x = L/2 (interface solution on its
+    own nodes; interface j sits at x = (j+1) H), with the
     beam outline (corner curves, end caps, n_sections cross-sections) on top
     and the curved side faces filled with opacity face_alpha.
     """
@@ -86,8 +87,10 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
         U = np.full(m.shape, np.nan); U[m] = vals[k:k+m.sum()]; k += m.sum()
         Us.append(U.reshape(Q.shape[:2]))
 
-    # x = L/2: interface solution, on its tensor grid of nodes
-    j = int(round(beam.L/2/H))-1
+    # interface closest to x = L/2 (interface j at x = (j+1) H; with N odd two
+    # are equally close and either may be taken), on its tensor grid of nodes
+    x_if = (np.arange(len(OMS.slabList))+1)*H
+    j = int(np.argmin(np.abs(x_if-beam.L/2)))
     pc = OMS._slab_info[j].pts_c
     uc = np.asarray(uhat)[oms._as_index(OMS.glob_target_dofs[j])]
     o = np.lexsort((pc[:,2], pc[:,1]))
@@ -144,7 +147,7 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
                                 linewidth=0, zorder=z))
     fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, orientation='horizontal',
                  shrink=0.4, pad=0.0, label='u')
-    ax.set_title('u on y = 0.5, z = 0.5 (interior) and x = %g (interface)' % (beam.L/2))
+    ax.set_title('u on y = 0.5, z = 0.5 (interior) and x = %g (interface)' % x_if[j])
     fig.savefig(fname, dpi=200, bbox_inches='tight')
     print("field plot saved to", fname)
     return fig

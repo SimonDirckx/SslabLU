@@ -30,7 +30,7 @@ from mpl_toolkits.mplot3d import proj3d
 # ---------------------------------------------------------------------------
 SOLVER = 'hps'
 # Plot the computed field on the planes y = .5, z = .5 (volume, glued local
-# solves) and x = L/2 (interface solution) after the GMRES solve.
+# solves) and the interface closest to x = L/2 (interface solution) after the GMRES solve.
 PLOT = True
 
 
@@ -109,8 +109,6 @@ def bc(p):
     return u
 N = 64
 p = 8
-if PLOT and N % 2:
-    raise ValueError("PLOT needs an interface at x = L/2, i.e. N even (got N = %d)" % N)
 dSlabs,connectivity,H = beam.dSlabs(N)
 a = np.array([H/2,1/16,1/16])     # hps leaf half-widths
 
