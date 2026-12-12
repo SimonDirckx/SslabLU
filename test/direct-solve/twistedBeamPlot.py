@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib.path import Path
 from matplotlib.patches import PathPatch
 from mpl_toolkits.mplot3d import proj3d
+from matplotlib.transforms import Bbox
 
 import multislab.oms as oms
 import multislab.interpHPSSlabs as interpHPSSlabs
@@ -112,7 +113,7 @@ def outline_ribbons(xs, x_if, w, n_sub=16):
 
 
 def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha=0.0,
-               face_color='0.6', fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'),
+               face_color='0.6', transparent=False, fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'),
                edge_color='k', edge_width=0.012, device='cpu', dbg=0):
     """
     u on the planes y = .5 and z = .5 (interior solution, ppw points per
@@ -127,6 +128,8 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
     reach exactly to the beam surface.  Their outlines are drawn as ribbons of
     width edge_width (data units; 0 = none) in edge_color, depth sorted
     together with the planes.
+    No axes: a small x/y/z indicator instead; transparent=True for a
+    transparent background.
     """
     import matplotlib.pyplot as plt
     from matplotlib import colors, cm
@@ -196,18 +199,16 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
 
     elev, azim = 25, -40
     fig = plt.figure(figsize=(12, 5))
-    ax = fig.add_subplot(projection='3d')
+    ax = fig.add_axes([0, 0, 1, 1], projection='3d')             # whole figure, cropped below
     ax.computed_zorder = False                                   # draw by zorder
-    ax.add_collection3d(Poly3DCollection(V, facecolors=fc, linewidths=0, antialiased=False, zorder=2))
-    ax.add_collection3d(Line3DCollection(lines, colors='0.2', alpha=line_alpha, linewidths=0.8, zorder=4),
+    ax.add_collection3d(Poly3DCollection(V, facecolors=fc, linewidths=0, antialiased=False, zorder=2,
+                                         clip_on=False))   # the 3D axes box is a centred square
+    ax.add_collection3d(Line3DCollection(lines, colors='0.2', alpha=line_alpha, linewidths=0.8, zorder=4,
+                                         clip_on=False),
                      autolim=False)   # ragged segments break mpl 3.10 autoscale; limits set below
-    ax.grid(False)
-    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
-        axis.pane.set_visible(False)
+    ax.set_axis_off()
     ax.set_xlim(0, beam.L); ax.set_ylim(.5-r, .5+r); ax.set_zlim(.5-r, .5+r)
     ax.set_box_aspect((beam.L, 2*r, 2*r), zoom=1.3)
-    ax.set_yticks([0, .5, 1]); ax.set_zticks([0, .5, 1])
-    ax.set_xlabel('x'); ax.set_ylabel('y'); ax.set_zlabel('z')
     ax.view_init(elev=elev, azim=azim)
 
     # curved side faces between the corner curves, opacity face_alpha: the half
@@ -224,10 +225,30 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
     front = nf @ np.array([np.cos(e)*np.cos(a_), np.cos(e)*np.sin(a_), np.sin(e)]) > 0
     for sel, z in ((~front, 1), (front, 3)):
         ax.add_patch(QuadFill3D(F[sel], facecolor=colors.to_rgba(face_color, face_alpha),
-                                linewidth=0, zorder=z))
-    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, orientation='horizontal',
-                 shrink=0.4, pad=0.0, label='u')
-    ax.set_title('u on y = 0.5, z = 0.5 (interior) and x = %g (interface)' % x_if[j])
-    fig.savefig(fname, dpi=200, bbox_inches='tight')
+                                linewidth=0, zorder=z, clip_on=False))
+
+    # pixel box of the beam (corner curves + end caps); colorbar and axis
+    # indicator go in its empty top-right / bottom-left corners
+    fig.canvas.draw()
+    P = np.concatenate([lines[i] for i in range(4)] + [lines[4], lines[-1]])
+    px, py, _ = proj3d.proj_transform(*P.T, ax.M)
+    Pd = ax.transData.transform(np.column_stack([px, py]))
+    B = Bbox.from_extents(*Pd.min(axis=0), *Pd.max(axis=0))
+    W, Hf = fig.bbox.width, fig.bbox.height
+    cax = fig.add_axes([(B.x1-0.07*B.width)/W, (B.y1-0.4*B.height)/Hf, 0.012, 0.4*B.height/Hf])
+    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax)
+    sz = 0.3*min(B.width, B.height)
+    tax = fig.add_axes([(B.x0+0.06*B.width)/W, (B.y0+0.08*B.height)/Hf, sz/W, sz/Hf], projection='3d')
+    tax.set_axis_off(); tax.view_init(elev=elev, azim=azim); tax.set_box_aspect((1, 1, 1))
+    tax.set_xlim(0, 1); tax.set_ylim(0, 1); tax.set_zlim(0, 1)
+    for d, lab in enumerate('xyz'):
+        e_d = np.eye(3)[d]
+        tax.quiver(0, 0, 0, *e_d, color='k', linewidth=1, arrow_length_ratio=0.25)
+        tax.text(*(1.25*e_d), lab, ha='center', va='center')
+
+    renderer = fig.canvas.get_renderer()
+    crop = Bbox.union([B, cax.get_tightbbox(renderer), tax.get_tightbbox(renderer)])
+    fig.savefig(fname, dpi=200, transparent=transparent,
+                bbox_inches=crop.transformed(fig.dpi_scale_trans.inverted()).padded(0.05))
     print("field plot saved to", fname)
     return fig
