@@ -1,3 +1,4 @@
+import argparse
 import numpy as np
 #import direct_solve.omsdirectsolveHBS_torch as omsdirectHBS
 import direct_solve.omsdirectsolveHBS_torch_new2 as omsdirectHBS_new
@@ -33,6 +34,15 @@ SOLVER = 'hps'
 # solves) and the interface closest to x = L/2 (interface solution) after the GMRES solve.
 PLOT = True
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--input', metavar='FILE', default=None,
+                    help="file written by an earlier --output run: compare the field on the "
+                         "three cuts with it (relative 2-norm and inf-norm)")
+parser.add_argument('--output', action='store_true',
+                    help="write the field on the three cuts to twistedBeam_cuts_<set-up>.npz "
+                         "in the folder of this script")
+args = parser.parse_args()
+
 
 def dense_to_linop(A):
     A = np.array(A)
@@ -64,6 +74,7 @@ class gmres_info(object):
 
 # Field plot: see twistedBeamPlot.py (volume via multislab.interpHPSSlabs)
 # ---------------------------------------------------------------------------
+import twistedBeamPlot
 from twistedBeamPlot import plot_field as _plot_field
 
 def plot_field(OMS, uhat, **kw):
@@ -135,6 +146,15 @@ elif SOLVER == 'soms':
 else:
     raise ValueError("SOLVER must be 'hps' or 'soms', got %r" % (SOLVER,))
 print("local solver = ", SOLVER)
+
+# Set-up identifiers of the stored cuts; the input file is read here, so that
+# a wrong file fails before the solve.
+if args.input or args.output:
+    if SOLVER != 'hps':
+        raise ValueError("--input / --output need SOLVER = 'hps'")
+    hps_boxes = np.rint(np.ptp(np.asarray(dSlabs[0], dtype=np.float64), axis=0)/(2*a)).astype(int)
+    cuts_setup = twistedBeamPlot.cuts_setup(kh, p, hps_boxes, len(dSlabs))
+    stored_cuts = twistedBeamPlot.load_cuts(args.input, cuts_setup) if args.input else None
 
 rk0 = 200
 leaf_size = 8*p*p
@@ -302,9 +322,18 @@ for name, vals in rows:
 if err_hbs_vs_lu is not None:
     print(f"(HBS vs LU operator, solver-independent: {err_hbs_vs_lu:.3e})")
 
+cuts = None
+if args.input or args.output:
+    cuts = twistedBeamPlot.eval_cuts(OMS, x, kh, H)
+if args.output:
+    twistedBeamPlot.save_cuts(cuts, cuts_setup)
+if args.input:
+    print("comparison with", args.input)
+    twistedBeamPlot.compare_cuts(cuts, cuts_setup, stored_cuts)
+
 if PLOT:
     tic = time.time()
-    plot_field(OMS, x,transparent=True)
+    plot_field(OMS, x,transparent=True,cuts=cuts)
     print("field plot time = ", time.time()-tic)
 
 #for slabInd in range(len(dSlabs)):

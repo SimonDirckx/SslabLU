@@ -5,6 +5,7 @@ closest to x = L/2 (interface solution on its own nodes).  Shared by twistedBeam
 twistedBeamInterpTest.py.
 """
 import os
+import warnings
 
 import numpy as np
 from matplotlib.path import Path
@@ -17,6 +18,8 @@ import multislab.interpHPSSlabs as interpHPSSlabs
 import geometry.geom_3D.twistedBeam as beam
 
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
+PPW = 10                                # plane samples per wavelength
+CUTS = ('y', 'z', 'interface')          # y = .5, z = .5, interface closest to x = L/2
 
 
 def eval_volume(OMS, uhat, pts, device='cpu', dbg=0):
@@ -112,29 +115,15 @@ def outline_ribbons(xs, x_if, w, n_sub=16):
     return np.concatenate(R)
 
 
-def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha=0.0,
-               face_color='0.6', transparent=False, fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'),
-               edge_color='k', edge_width=0.012, device='cpu', dbg=0):
+def eval_cuts(OMS, uhat, kh, H, ppw=PPW, device='cpu', dbg=0):
     """
-    u on the planes y = .5 and z = .5 (interior solution, ppw points per
-    wavelength) and the interface closest to x = L/2 (interface solution on its
-    own nodes; interface j sits at x = (j+1) H), with the
-    beam outline (corner curves, end caps, n_sections cross-sections) on top
-    and the curved side faces filled with opacity face_alpha.
-
-    The cuts y = .5 and z = .5 are sampled on boundary-fitted grids (for each
-    x, from the axis out to the beam surface), and the interface is completed
-    with its boundary values (the Dirichlet data of the solve), so all three
-    reach exactly to the beam surface.  Their outlines are drawn as ribbons of
-    width edge_width (data units; 0 = none) in edge_color, depth sorted
-    together with the planes.
-    No axes: a small x/y/z indicator instead; transparent=True for a
-    transparent background.
+    u on the three cuts of plot_field, in the order of CUTS: the planes y = .5
+    and z = .5 (grids set by the beam, kh and ppw only) and the interface
+    closest to x = L/2 (its own nodes, so set by the slab set-up).
+    Returns a dict: ref / phys (reference / physical points) and u, lists of
+    (m,n,3) / (m,n) arrays; xs, the x samples of the planes; x_if, the position
+    of the interface.
     """
-    import matplotlib.pyplot as plt
-    from matplotlib import colors, cm
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
-
     r = np.sqrt(.5)                          # half-diagonal of the cross-section
     lam = 2*np.pi/kh
     # boundary-fitted grids on y = .5 and z = .5: t from -h(x) to h(x)
@@ -151,8 +140,8 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
         q = Q.reshape(-1,3)
         ref = np.stack([beam.y1(q,False), beam.y2(q,False), beam.y3(q,False)], -1)
         ref[:, 1:] = np.clip(ref[:, 1:], 0., 1.)
-        refs.append(ref)
-    vals = eval_volume(OMS, uhat, np.concatenate(refs), device=device, dbg=dbg)
+        refs.append(ref.reshape(Q.shape))
+    vals = eval_volume(OMS, uhat, np.concatenate([ref.reshape(-1, 3) for ref in refs]), device=device, dbg=dbg)
     Us, k = [], 0
     for Q in planes:
         m = Q.shape[0]*Q.shape[1]
@@ -175,7 +164,102 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
     Ug[1:-1, 1:-1] = uc[o].reshape(nu, nv)
     rim = np.ones(G.shape[:2], dtype=bool); rim[1:-1, 1:-1] = False
     Ug[rim] = np.asarray(OMS._rhs_cache.bc(G[rim])).reshape(-1)
-    planes.append(to_phys(G.reshape(-1, 3)).reshape(G.shape)); Us.append(Ug)
+    refs.append(G); planes.append(to_phys(G.reshape(-1, 3)).reshape(G.shape)); Us.append(Ug)
+    return dict(xs=xs, x_if=x_if[j], ref=refs, phys=planes, u=Us)
+
+
+def cuts_setup(kh, p, hps_boxes, n_dslabs, ppw=PPW):
+    """Identifiers of a run, stored with the cuts. hps_boxes: leaf boxes per
+    direction in one double-wide slab; n_dslabs: number of double-wide slabs."""
+    return dict(kh=float(kh), L=beam.L, nrot=beam.nrot, ppw=ppw, p=int(p),
+                hps_boxes=tuple(int(n) for n in hps_boxes), n_dslabs=int(n_dslabs))
+
+
+def cuts_filename(setup):
+    return ('twistedBeam_cuts_L%g_nrot%d_kh%.4f_p%d_hps%s_nds%d.npz'
+            % (setup['L'], setup['nrot'], setup['kh'], setup['p'],
+               'x'.join(map(str, setup['hps_boxes'])), setup['n_dslabs']))
+
+
+def save_cuts(cuts, setup, out_dir=OUT_DIR):
+    """Write the cuts and the set-up to out_dir/cuts_filename(setup)."""
+    data = dict(setup)
+    for name, ref, u in zip(CUTS, cuts['ref'], cuts['u']):
+        data['pts_'+name], data['u_'+name] = ref, u
+    fname = os.path.join(out_dir, cuts_filename(setup))
+    np.savez(fname, **data)
+    print("cuts saved to", fname)
+    return fname
+
+
+def load_cuts(fname, setup):
+    """Read a save_cuts file for comparison with a run of the given set-up.
+    Raises if it holds another problem (or plane sampling)."""
+    with np.load(fname) as f:
+        data = {k: f[k] for k in f.files}
+    for k in ('kh', 'L', 'nrot', 'ppw'):
+        if not np.isclose(data[k], setup[k], rtol=1e-12, atol=0.):
+            raise ValueError("%s has %s = %s, this run has %s" % (fname, k, data[k], setup[k]))
+    return data
+
+
+def compare_cuts(cuts, setup, stored):
+    """
+    Print and return the relative 2-norm and inf-norm differences with the
+    stored cuts (load_cuts), per cut and over all compared cuts together.  If
+    the slab set-ups differ, the interface nodes do too: warn, and compare the
+    planes y = .5 and z = .5 only.
+    """
+    names = list(CUTS)
+    diff = ["%s: stored %s, this run %s" % (k, np.asarray(stored[k]).tolist(), np.asarray(setup[k]).tolist())
+            for k in ('p', 'hps_boxes', 'n_dslabs') if not np.array_equal(stored[k], setup[k])]
+    if diff:
+        warnings.warn("slab set-ups do not match (%s): the interface cut is not compared"
+                      % "; ".join(diff), stacklevel=2)
+        names.remove('interface')
+    pairs = {}
+    for name, ref, u in zip(CUTS, cuts['ref'], cuts['u']):
+        if name in names:
+            if ref.shape != stored['pts_'+name].shape or not np.allclose(ref, stored['pts_'+name]):
+                raise ValueError("cut %s: stored points differ from those of this run" % name)
+            pairs[name] = (u.ravel(), stored['u_'+name].ravel())
+    pairs['all compared'] = tuple(np.concatenate(v) for v in zip(*pairs.values()))
+    errs = {}
+    print("%-14s%16s%16s" % ("cut", "rel 2-norm", "rel inf-norm"))
+    for name, (u, v) in pairs.items():
+        errs[name] = tuple(np.linalg.norm(u-v, o)/np.linalg.norm(v, o) for o in (2, np.inf))
+        print("%-14s%16.3e%16.3e" % ((name,)+errs[name]))
+    return errs
+
+
+def plot_field(OMS, uhat, kh, H, ppw=PPW, line_alpha=.0, n_sections=1, face_alpha=0.0,
+               face_color='0.6', transparent=False, fname=os.path.join(OUT_DIR, 'twistedBeam_field.png'),
+               edge_color='k', edge_width=0.012, device='cpu', dbg=0, cuts=None):
+    """
+    u on the planes y = .5 and z = .5 (interior solution, ppw points per
+    wavelength) and the interface closest to x = L/2 (interface solution on its
+    own nodes; interface j sits at x = (j+1) H), with the
+    beam outline (corner curves, end caps, n_sections cross-sections) on top
+    and the curved side faces filled with opacity face_alpha.
+
+    The cuts y = .5 and z = .5 are sampled on boundary-fitted grids (for each
+    x, from the axis out to the beam surface), and the interface is completed
+    with its boundary values (the Dirichlet data of the solve), so all three
+    reach exactly to the beam surface.  Their outlines are drawn as ribbons of
+    width edge_width (data units; 0 = none) in edge_color, depth sorted
+    together with the planes.
+    No axes: a small x/y/z indicator instead; transparent=True for a
+    transparent background.
+    cuts: result of eval_cuts, if already computed.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib import colors, cm
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection, Line3DCollection
+
+    r = np.sqrt(.5)                          # half-diagonal of the cross-section
+    if cuts is None:
+        cuts = eval_cuts(OMS, uhat, kh, H, ppw=ppw, device=device, dbg=dbg)
+    xs, x_if, planes, Us = cuts['xs'], cuts['x_if'], cuts['phys'], cuts['u']
 
     # one collection, so the crossing planes are depth sorted per quad
     V, c = zip(*[quads(Q, U) for Q, U in zip(planes, Us)])
@@ -184,7 +268,7 @@ def plot_field(OMS, uhat, kh, H, ppw=10, line_alpha=.0, n_sections=1, face_alpha
     norm = colors.Normalize(-vmax, vmax); cmap = plt.get_cmap('RdBu_r')
     fc = cmap(norm(c))
     if edge_width > 0:                       # cut outlines, sorted with the planes
-        Rb = outline_ribbons(xs, x_if[j], edge_width)
+        Rb = outline_ribbons(xs, x_if, edge_width)
         V = np.concatenate([V, Rb])
         fc = np.concatenate([fc, np.tile(colors.to_rgba(edge_color), (len(Rb), 1))])
 
