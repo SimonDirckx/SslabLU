@@ -36,9 +36,13 @@ PLOT = True
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--input', metavar='FILE', default=None,
-                    help="file written by an earlier --output run: compare the field on the "
-                         "three cuts with it (relative 2-norm and inf-norm)")
-parser.add_argument('--output', action='store_true',
+                    help="file written by an earlier --output_interfaces run with the same HPS boxes and "
+                         "double slabs and p at least as high: compare the interface solution "
+                         "with it (relative 2-norm and inf-norm)")
+parser.add_argument('--output_interfaces', action='store_true',
+                    help="write the interface solution to twistedBeam_interfaces_<set-up>.npz "
+                         "in the folder of this script")
+parser.add_argument('--output_cuts', action='store_true',
                     help="write the field on the three cuts to twistedBeam_cuts_<set-up>.npz "
                          "in the folder of this script")
 args = parser.parse_args()
@@ -147,14 +151,14 @@ else:
     raise ValueError("SOLVER must be 'hps' or 'soms', got %r" % (SOLVER,))
 print("local solver = ", SOLVER)
 
-# Set-up identifiers of the stored cuts; the input file is read here, so that
+# Set-up identifiers of the stored data; the input file is read here, so that
 # a wrong file fails before the solve.
-if args.input or args.output:
+if args.input or args.output_interfaces or args.output_cuts:
     if SOLVER != 'hps':
-        raise ValueError("--input / --output need SOLVER = 'hps'")
+        raise ValueError("--input / --output_interfaces / --output_cuts need SOLVER = 'hps'")
     hps_boxes = np.rint(np.ptp(np.asarray(dSlabs[0], dtype=np.float64), axis=0)/(2*a)).astype(int)
     cuts_setup = twistedBeamPlot.cuts_setup(kh, p, hps_boxes, len(dSlabs))
-    stored_cuts = twistedBeamPlot.load_cuts(args.input, cuts_setup) if args.input else None
+    stored = twistedBeamPlot.load_interfaces(args.input, cuts_setup) if args.input else None
 
 rk0 = 200
 leaf_size = 8*p*p
@@ -322,15 +326,21 @@ for name, vals in rows:
 if err_hbs_vs_lu is not None:
     print(f"(HBS vs LU operator, solver-independent: {err_hbs_vs_lu:.3e})")
 
-cuts = None
-if args.input or args.output:
-    cuts = twistedBeamPlot.eval_cuts(OMS, x, kh, H)
-if args.output:
-    twistedBeamPlot.save_cuts(cuts, cuts_setup)
+if args.input or args.output_interfaces:
+    interfaces = twistedBeamPlot.interface_values(OMS, x)
+if args.output_interfaces:
+    twistedBeamPlot.save_interfaces(interfaces, cuts_setup)
 if args.input:
     print("comparison with", args.input)
-    twistedBeamPlot.compare_cuts(cuts, cuts_setup, stored_cuts)
+    twistedBeamPlot.compare_interfaces(interfaces, cuts_setup, stored)
 
+# The interpolation to the cuts is only done if they are saved or plotted.
+if args.output_cuts or PLOT:
+    tic = time.time()
+    cuts = twistedBeamPlot.eval_cuts(OMS, x, kh, H)
+    print("cut evaluation time = ", time.time()-tic)
+if args.output_cuts:
+    twistedBeamPlot.save_cuts(cuts, cuts_setup)
 if PLOT:
     tic = time.time()
     plot_field(OMS, x,transparent=True,cuts=cuts)
