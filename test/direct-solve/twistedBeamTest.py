@@ -70,7 +70,7 @@ def plot_field(OMS, uhat, **kw):
     return _plot_field(OMS, uhat, kh, H, **kw)
 
 
-kh = 4*2*np.pi #100 wavelengths along the beam
+kh = 12.5*2*np.pi #100 wavelengths along the beam
 
 # hps form (hpsalt PDO_3d, torch points)
 def c11(p):
@@ -101,20 +101,20 @@ src_w = rng.uniform(-1., 1., 10)
 def bc(p):
     # p are reference points, mapped to the beam first
     p = p.detach().cpu().numpy() if torch.is_tensor(p) else np.asarray(p)
-    z = np.stack([beam.z1(p,False),beam.z2(p,False),beam.z3(p,False)],axis=-1)
-    u = np.zeros(z.shape[0])
-    for w, s in zip(src_w, src):
-        r = np.linalg.norm(z-s, axis=1)
-        u += w*np.cos(kh*r)/(4*np.pi*r)
-    return u
-N = 64
-p = 8
+    #z = np.stack([beam.z1(p,False),beam.z2(p,False),beam.z3(p,False)],axis=-1)
+    #u = np.zeros(z.shape[0])
+    #for w, s in zip(src_w, src):
+    #    r = np.linalg.norm(z-s, axis=1)
+    #    u += w*np.cos(kh*r)/(4*np.pi*r)
+    return np.ones_like(p[:,0])
+N = 65
+p = 12
 dSlabs,connectivity,H = beam.dSlabs(N)
-a = np.array([H/2,1/16,1/16])     # hps leaf half-widths
+a = np.array([H/4,1/32,1/32])     # hps leaf half-widths
 
 if SOLVER == 'hps':
     p_disc = p + 2 # To handle different conventions between hps and hpsalt
-    opts = solverWrap.solverOptions('hpsalt',[p_disc,p_disc,p_disc],a,reduced_gpu=False,use_ctxT=False,mumps_stats=True)
+    opts = solverWrap.solverOptions('hpsalt',[p_disc,p_disc,p_disc],a,reduced_gpu=True,use_ctxT=False,mumps_stats=True)
     pdo = Helm
     gb = lambda p :beam.gb(p,jax_avail=False,torch_avail=True)
 elif SOLVER == 'soms':
@@ -136,7 +136,7 @@ else:
     raise ValueError("SOLVER must be 'hps' or 'soms', got %r" % (SOLVER,))
 print("local solver = ", SOLVER)
 
-rk0 = 100
+rk0 = 200
 leaf_size = 8*p*p
 assembler = mA.rkHMatAssembler(leaf_size,rk0,ndim=3)
 tic_sys = time.time()
@@ -151,11 +151,11 @@ print("MUMPS COUNT = ",solverWrap.mumps_factorization_count())
 Stot_HBS = OMS.global_operator('hbs') if compare_input_hbs else None
 Ntot, nc = OMS.Ntot,OMS.nc
 print("Ntot = ", Ntot, ", nc = ", nc)
-step = 50
+step = 100
 strat = rkStrat_new.linear(rk0+step,step,skip_first_level=False)
 
 # All three preconditioners sample the same original OMS operators.
-compute_device = 'cpu'
+compute_device = 'cuda'
 constant_blocks = True  # Constant interiors; non-cyclic boundary rows remain distinct.
 strat_normalized = rkStrat_normalized.linear(rk0+step, step, skip_first_level=False)
 
@@ -304,7 +304,7 @@ if err_hbs_vs_lu is not None:
 
 if PLOT:
     tic = time.time()
-    plot_field(OMS, x)
+    plot_field(OMS, x,transparent=True)
     print("field plot time = ", time.time()-tic)
 
 #for slabInd in range(len(dSlabs)):

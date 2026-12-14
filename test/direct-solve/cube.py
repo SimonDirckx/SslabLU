@@ -74,11 +74,11 @@ Helm=pdoalt.PDO_3d(c11=c11,c22=c22,c33=c33,c=c)
 Helm_soms = {'c11': -1., 'c22': -1., 'c33': -1., 'c': -kh*kh}
 
 def bc(p):
-    c0 = -1
-    c1 = -1
-    c2 = -1
-    r = np.sqrt((p[:,0]-c0)**2+(p[:,1]-c1)**2+(p[:,2]-c2)**2)
-    return np.cos(kh*r)/(4*np.pi*r)
+    #c0 = -1
+    #c1 = -1
+    #c2 = -1
+    #r = np.sqrt((p[:,0]-c0)**2+(p[:,1]-c1)**2+(p[:,2]-c2)**2)
+    return np.ones_like(p[:,0])#np.cos(kh*r)/(4*np.pi*r)
 
 
 N = 17
@@ -110,7 +110,7 @@ else:
     raise ValueError("SOLVER must be 'hps' or 'soms', got %r" % (SOLVER,))
 print("local solver = ", SOLVER)
 
-rk0 = 100
+rk0 = 200
 leaf_size = 8*p*p
 assembler = mA.rkHMatAssembler(leaf_size,rk0,ndim=3)
 tic_sys = time.time()
