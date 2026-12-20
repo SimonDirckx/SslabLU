@@ -547,15 +547,16 @@ def _left_sv_host(RB, k):
     pool = _svd_pool()
     nw = min(_SVD_POOL[1], Nb)
     bounds = [(Nb * j) // nw for j in range(nw + 1)]
-    prev = torch.get_num_threads()
-    torch.set_num_threads(1)
-    try:
-        futs = [pool.submit(work, bounds[j], bounds[j + 1])
-                for j in range(nw) if bounds[j + 1] > bounds[j]]
-        for f in futs:
-            f.result()
-    finally:
-        torch.set_num_threads(prev)
+    # The main thread only waits here, so it does not touch its thread count:
+    # torch.set_num_threads also sets MKL's thread-local count (and turns off
+    # MKL dynamic threading) in the MKL that MUMPS links, after which MUMPS
+    # factorizations of large slab matrices came back silently wrong (Dec 2026,
+    # max error ~1 on a known-answer solve). The workers pin their own count to
+    # 1 in _svd_worker_init, which stays local to those threads.
+    futs = [pool.submit(work, bounds[j], bounds[j + 1])
+            for j in range(nw) if bounds[j + 1] > bounds[j]]
+    for f in futs:
+        f.result()
     return out.to(RB.device)
 
 

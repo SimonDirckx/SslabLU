@@ -17,6 +17,16 @@ default channel_sweep_eda_out/merged_novtx/.
                           sweep run in several invocations (e.g. one per
                           npan_y) has one file each
   SSLABLU_MS_RANKISO_OUT  likewise for rankiso
+  SSLABLU_MS_RANKISO_BIG  optional: rankiso runs on larger layouts (default
+                          rankiso_big_novtx, used if it exists; from
+                          central_ridge_runs/run_rankiso_big_novtx.sh). Loaded
+                          as rankiso rows tagged big=True: they enter fig 8
+                          (a, c) but not the reference or the fig 3-7 layouts
+  SSLABLU_MS_RANKISO_BIG_OUT  its sweep stdout files (default <that dir>/sweep*.out)
+  SSLABLU_MS_RANKISO_BIG_REPS  repeats of those runs (default <that dir>_rep*, each
+                          with its own sweep*.out): only their wall times are read,
+                          into wall_reps = [first run, repeats...] of the matching
+                          row (fig 8c plots the mean ratio and the range)
 Every run directory needs a wall time from one of its preset's files.
 """
 import glob, os, re, pickle
@@ -35,6 +45,12 @@ ROOTS = {"solver": os.environ.get("SSLABLU_MS_SOLVER", _default_root("solver_mer
 OUTS = {k: sorted({f for pat in os.environ.get(v, d).split(",") if pat for f in glob.glob(pat.strip())})
         for k, v, d in (("solver", "SSLABLU_MS_SOLVER_OUT", "central_ridge_runs/manuscript_walls_novtx/solver_walls.out"),
                         ("rankiso", "SSLABLU_MS_RANKISO_OUT", "central_ridge_runs/manuscript_walls_novtx/rankiso_walls.out"))}
+BIG = os.environ.get("SSLABLU_MS_RANKISO_BIG", _default_root("rankiso_big_novtx"))
+BIG_OUTS = sorted({f for pat in os.environ.get("SSLABLU_MS_RANKISO_BIG_OUT", BIG + "/sweep*.out").split(",")
+                   if pat for f in glob.glob(pat.strip())})
+SOURCES = [(k, ROOTS[k], OUTS[k], False) for k in ROOTS]
+if glob.glob(BIG + "/run_sslablu_channel_*_nsteps800_*"):
+    SOURCES.append(("rankiso", BIG, BIG_OUTS, True))
 for _p in ROOTS.values():
     if not os.path.isdir(_p):
         raise SystemExit("%s not found (see the SSLABLU_MS_* variables)" % _p)
@@ -46,9 +62,18 @@ FIELDS = [f + "_" + t + "_320" for f in ("eta", "u", "v") for t in ("mid", "fina
 
 
 def wall_times(out):
-    """{(p, N, npx, npy, solver, RK, RB_RK): seconds} from a sweep's SUMMARY table."""
+    """{(p, N, npx, npy, solver, RK, RB_RK): seconds} from a sweep's SUMMARY tables
+    (every one in the file, later ones winning; a resumed sweep lists the runs it
+    found done as 'skipped 0.0', which never replaces a time)."""
     W = {}
-    for line in open(out).read().split("SUMMARY  (")[-1].splitlines():
+    txt = open(out).read()
+    # per-run progress lines first ("[i/n] p=8 N=8 pan=128x256 rbhbs RK=12 RB_RK=8: ok in 3738.4 s"):
+    # a sweep cut off before its SUMMARY (reboot, kill) has its times only there
+    for m in re.finditer(r"^\[\d+/\d+\] p=(\d+) N=(\d+) pan=(\d+)x(\d+) (\S+) RK=(\d+)(?: RB_RK=(\d+))?\S*: ok in ([\d.]+) s", txt, re.M):
+        p, N, npx, npy, solver, rk = int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[5], int(m[6])
+        rbrk = int(m[7]) if m[7] else (rk if solver == "rbhbs" else 0)
+        W[(p, N, npx, npy, solver, rk, rbrk)] = float(m[8])
+    for line in "\n".join(txt.split("SUMMARY  (")[1:]).splitlines():
         f = line.split()
         if len(f) in (9, 10) and f[0].isdigit() and f[1].isdigit() and ("ok" in f or "skipped" in f):
             if len(f) == 10:                         # ... solver RK RB_RK status time dir
@@ -59,19 +84,24 @@ def wall_times(out):
                 npy, p, N, npx, solver = int(f[0]), int(f[1]), int(f[2]), int(f[3]), f[4]
                 rk = 0 if f[5] == "-" else int(f[5]); rbrk = rk if solver == "rbhbs" else 0
                 t = float(f[7])
-            W[(p, N, npx, npy, solver, rk, rbrk)] = t
+            if "skipped" in f:
+                W.setdefault((p, N, npx, npy, solver, rk, rbrk), None)
+            else:
+                W[(p, N, npx, npy, solver, rk, rbrk)] = t
     return W
 
 
 rows = []
-for sweep, root in ROOTS.items():
+for sweep, root, outs, big in SOURCES:
     W = {}
-    for _o in OUTS[sweep]:
-        W.update(wall_times(_o))
+    for _o in outs:
+        for k, t in wall_times(_o).items():
+            if t is not None or k not in W:
+                W[k] = t
     logs = {os.path.basename(l): l for l in glob.glob(root + "/logs/**/*.log", recursive=True)}
     for d in sorted(glob.glob(root + "/run_sslablu_channel_*_nsteps800_*")):
         S = np.load(d + "/channel_timestep_ssh.npz")
-        r = dict(sweep=sweep, dir=os.path.basename(d),
+        r = dict(sweep=sweep, big=big, root=root, dir=os.path.basename(d),
                  p=int(S["p"]), N=int(S["N"]), npx=int(S["npan_x"]), npy=int(S["npan_y"]),
                  solver=str(S["solver"]), rk=int(S["rk"]), rbrk=int(S["rb_rk"]) if str(S["solver"]) == "rbhbs" else 0,
                  check=float(S["solver_check"]), mean_mid=float(S["eta_mean_mid"]), mean_final=float(S["eta_mean_final"]))
@@ -97,9 +127,28 @@ for sweep, root in ROOTS.items():
         r["leaf_check"] = max(map(float, lc)) if lc else np.nan
         r["wall_v"] = float(re.search(r"final max\|v\| at walls\s+=\s+(\S+)", txt).group(1))
         key = (r["p"], r["N"], r["npx"], r["npy"], r["solver"], r["rk"], r["rbrk"])
-        if key not in W:
-            raise SystemExit("%s/%s has no wall time in %s" % (root, r["dir"], OUTS[sweep]))
+        if W.get(key) is None:
+            raise SystemExit("%s/%s has no wall time in %s" % (root, r["dir"], outs))
         r["wall"] = W[key]
         rows.append(r)
-pickle.dump(dict(rows=rows, roots=ROOTS, outs=OUTS), open(ROWS_PKL, "wb"))
-print(len(rows), "runs", {s: sum(r["sweep"] == s for r in rows) for s in ROOTS}, "from", OUTS, "->", ROWS_PKL)
+REPS = sorted(d for pat in os.environ.get("SSLABLU_MS_RANKISO_BIG_REPS", BIG + "_rep*").split(",") if pat
+              for d in glob.glob(pat.strip()) if os.path.isdir(d))
+for r in rows:
+    r["wall_reps"] = [r["wall"]]
+for _d in REPS:
+    W = {}
+    for _o in sorted(glob.glob(_d + "/sweep*.out")):
+        for k, t in wall_times(_o).items():
+            if t is not None or k not in W:
+                W[k] = t
+    for r in rows:
+        if r["big"]:
+            t = W.get((r["p"], r["N"], r["npx"], r["npy"], r["solver"], r["rk"], r["rbrk"]))
+            done = glob.glob(_d + "/" + r["dir"] + "/channel_timestep_ssh.npz")
+            if t is not None and done:
+                r["wall_reps"].append(t)
+pickle.dump(dict(rows=rows, roots=ROOTS, outs=OUTS, big=(BIG, BIG_OUTS) if SOURCES[-1][3] else None), open(ROWS_PKL, "wb"))
+print(len(rows), "runs", {s: sum(r["sweep"] == s and not r["big"] for r in rows) for s in ROOTS},
+      "+ %d larger rankiso layouts from %s (%d with repeats in %s)" % (sum(r["big"] for r in rows), BIG,
+          sum(len(r["wall_reps"]) > 1 for r in rows), REPS) if SOURCES[-1][3] else "",
+      "from", OUTS, "->", ROWS_PKL)

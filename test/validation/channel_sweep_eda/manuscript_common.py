@@ -59,6 +59,6 @@ def rbany(npy, p, N=8):
 # self-convergence reference: the dense N = 8 run with the most DoF. The other
 # dense N = 8 run closest to it bounds its error (REF_ERR = their difference,
 # an upper estimate when that run is the second most accurate)
-_fine = sorted({(r["dof"], r["npy"], r["p"]) for r in rows if r["kind"] == "rb" and r["N"] == 8})
+_fine = sorted({(r["dof"], r["npy"], r["p"]) for r in rows if r["kind"] == "rb" and r["N"] == 8 and not r.get("big")})
 REF = rbany(*_fine[-1][1:])
 REF_ERR, REF2 = min(((rel(fld(rbany(n, p)), fld(REF)), rbany(n, p)) for _, n, p in _fine[:-1]), key=lambda t: t[0])

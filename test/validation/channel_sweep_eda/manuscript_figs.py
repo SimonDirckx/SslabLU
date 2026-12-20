@@ -61,7 +61,7 @@ plt.rcParams.update({"font.family": "STIXGeneral", "mathtext.fontset": "stix", "
                      "ytick.labelsize": 7.5, "axes.linewidth": 0.6, "lines.linewidth": 1.3, "lines.markersize": 4.5,
                      "xtick.major.width": 0.6, "ytick.major.width": 0.6, "legend.frameon": False,
                      "savefig.bbox": "tight", "savefig.pad_inches": 0.02})
-PC = {8: "#0072B2", 12: "#E69F00", 16: "#009E73"}          # Okabe-Ito, one color per p
+PC = {8: "#0072B2", 12: "#E69F00", 16: "#009E73", 6: "#CC79A7"}   # Okabe-Ito, one color per p (p = 6: fig 8 only)
 NM = {8: "o", 16: "s", 32: "^", 64: "D", 128: "v"}          # one marker per slab count N
 GREY = "#777777"
 PS, RANKS = (8, 12, 16), (4, 6, 8, 12)
@@ -92,7 +92,7 @@ def leaves(n):
 
 
 # dense N = 8 layouts and their discretization error vs REF
-LAY = sorted({(r["p"], r["npy"]) for r in rows if r["kind"] == "rb" and r["N"] == 8})
+LAY = sorted({(r["p"], r["npy"]) for r in rows if r["kind"] == "rb" and r["N"] == 8 and not r.get("big")})
 NPYS = sorted({n for _, n in LAY})
 REFLAY = (REF["p"], REF["npy"])
 ERR = {(p, n): rel(fld(rbany(n, p)), fld(REF)) for p, n in LAY if (p, n) != REFLAY}
@@ -109,7 +109,7 @@ eta, u, v = fld(REF, "eta"), fld(REF, "u"), fld(REF, "v")
 
 # Oceananigans runs at the reference run's final time, one per grid n
 OCE_DIR = os.environ.get("SSLABLU_MS_OCEAN", os.path.join(REPO, "central_ridge_runs", "oceananigans_ridgectr"))
-_REFNPZ = np.load(os.path.join(REPO, ROOTS[REF["sweep"]], REF["dir"], "channel_timestep_ssh.npz"))
+_REFNPZ = np.load(os.path.join(REPO, REF.get("root", ROOTS[REF["sweep"]]), REF["dir"], "channel_timestep_ssh.npz"))
 # a rerun of the reference that also samples finer grids (SSLABLU_SSH_NS), used
 # only if it reproduces the reference on the grids both have
 _RERUN = os.environ.get("SSLABLU_MS_REF_RERUN", os.path.join(REPO, "central_ridge_runs", "reference_rerun_ssh640", REF["dir"],
@@ -566,9 +566,12 @@ tidy(a); a.set_title("accuracy vs. run time", fontsize=8.5, loc="left")
 save(fig, "fig7_error_cost")
 
 # ---------------------------------------------------------------- 8. compression across interface sizes (rankiso)
+# (a, c) every rankiso layout, the larger ones (big rows) included; (b) the
+# largest layout of the main sweep
 ISO = sorted({(r["p"], r["npy"]) for r in find(sweep="rankiso", kind="rb", N=8)}, key=lambda t: t[0] * t[1])
-NPYB = max(n for _, n in ISO)
-PB = max(p for p, n in ISO if n == NPYB)
+ISO0 = sorted({(r["p"], r["npy"]) for r in find(sweep="rankiso", kind="rb", N=8) if not r.get("big")})
+NPYB = max(n for _, n in ISO0)
+PB = max(p for p, n in ISO0 if n == NPYB)
 NC = {8: "#0072B2", 32: "#D55E00"}
 fig, ax = plt.subplots(1, 3, figsize=(7.4, 2.5), gridspec_kw=dict(wspace=0.42))
 a = ax[0]
@@ -601,30 +604,51 @@ a.legend(handles=[Line2D([], [], color=GREY, ls="-", label="S-maps"), Line2D([],
 if FLOOR:
     a.text(0.97, 3e-9, "repeat-run spread", transform=a.get_yaxis_transform(), ha="right", va="center", fontsize=6.5, color=GREY)
 a = ax[2]
-for k, mk in (("smap", "o"), ("solver", "s")):
-    for p in PS:
+# HBS solver (S-maps at rank 3p/2, solver rank 8) vs dense, N = 8, 16, 32. The
+# S-maps alone (dense solver on rank-8 S-maps) stay within 0.94-1.05 at every
+# layout and N, so they are left out (numbers block)
+NLS = {8: ("-", "o"), 16: ("--", "s"), 32: (":", "^")}
+
+
+def ratios(x):
+    """run time x / its dense run, per repeat (wall_reps pairs; one value if not repeated)"""
+    d = rbof(x)
+    xr, dr = x.get("wall_reps", [x["wall"]]), d.get("wall_reps", [d["wall"]])
+    return [a_ / b_ for a_, b_ in zip(xr, dr)] if len(xr) == len(dr) else [x["wall"] / d["wall"]]
+
+
+_r8 = []
+PS8 = sorted({p for p, _ in ISO})          # fig 8 also has the p = 6 rankiso runs
+for p in PS8:
+    for N, (ls, mk) in NLS.items():
         pts = []
         for pp, n in ISO:
-            if pp != p:
-                continue
-            x = (one(sweep="rankiso", npy=n, p=p, N=8, kind="smap", rk=8) if k == "smap" else
-                 one(sweep="rankiso", npy=n, p=p, N=8, solver="rbhbs", rk=int(1.5 * p), rbrk=8))
-            pts.append((p * n, x["wall"] / rbof(x)["wall"]))
+            x = one(sweep="rankiso", npy=n, p=p, N=N, solver="rbhbs", rk=int(1.5 * p), rbrk=8) if pp == p else None
+            if x and rbof(x):
+                rr = ratios(x)
+                pts.append((p * n, np.mean(rr), min(rr), max(rr)))
         if pts:
-            a.semilogx(*zip(*sorted(pts)), "-" if k == "smap" else "--", marker=mk, color=PC[p], mfc=PC[p] if k == "smap" else "none", mew=0.9)
+            pts.sort()
+            xs, ym, lo, hi = (np.array(v) for v in zip(*pts))
+            a.semilogx(xs, ym, ls, marker=mk, color=PC[p], mfc=PC[p] if N == 8 else "none", mew=0.9, ms=4, lw=0.9)
+            rep = hi > lo
+            if rep.any():   # repeated layouts: mean of the repeats, bar = their range
+                a.errorbar(xs[rep], ym[rep], yerr=[ym[rep] - lo[rep], hi[rep] - ym[rep]], fmt="none", ecolor=PC[p], elinewidth=0.8, capsize=2)
+            _r8 += list(lo) + list(hi)
 a.axhline(1.0, color=GREY, lw=0.6)
-a.set_xlabel("interface size"); a.set_ylabel("run time ratio  ($N$ = 8)")
-_lp = a.legend(handles=[Line2D([], [], color=PC[p], marker="o", label="$p$ = %d" % p) for p in PS], loc="lower left", fontsize=7)
+a.set_xlabel("interface size"); a.set_ylabel("run time, HBS solver / dense")
+_lp = a.legend(handles=[Line2D([], [], color=PC[p], marker="o", ls="", label="$p$ = %d" % p) for p in PS8], loc="lower left", ncol=2, fontsize=7, columnspacing=0.8)
 a.add_artist(_lp)
-a.legend(handles=[Line2D([], [], color=GREY, ls="-", marker="o", label="S-maps, rank 8"), Line2D([], [], color=GREY, ls="--", marker="s", mfc="none", label="solver, rank 8")],
+a.legend(handles=[Line2D([], [], color=GREY, ls=ls, marker=mk, mfc=GREY if N == 8 else "none", label="$N$ = %d" % N) for N, (ls, mk) in NLS.items()],
          loc="upper right", fontsize=7)
-_r8 = [l.get_ydata() for l in a.get_lines() if len(l.get_ydata()) > 1]
-a.set_ylim(min(0.82, min(min(y) for y in _r8) - 0.12), max(1.35, max(max(y) for y in _r8) + 0.07))
+a.set_ylim(min(0.5, min(_r8) - 0.4), max(_r8) + 0.1)
 for a in (ax[0], ax[2]):
-    a.set_xticks(NCT); a.set_xticklabels([str(t) for t in NCT], rotation=45, fontsize=6.5)
+    # every interface size gets a tick; a label only when 15% clear of the next larger one (1920 vs 2048)
+    a.set_xticks(NCT); a.set_xticklabels([str(t) if (j == len(NCT) - 1 or NCT[j + 1] > 1.15 * t) else "" for j, t in enumerate(NCT)],
+                                         rotation=45, fontsize=6.5)
     a.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
 # (b): %s leaves (NPYB), stated in the caption
-F8T = ("rank 8 vs. interface size", "vs. slab count, $p$ = %d" % PB, "compressed / dense run time")
+F8T = ("rank 8 vs. interface size", "vs. slab count, $p$ = %d" % PB, "HBS solver run time, rank 8")
 for i, a in enumerate(ax):
     tidy(a); a.set_title("(%s) %s" % ("abc"[i], F8T[i]), fontsize=8.5, loc="left")
 save(fig, "fig8_rank_scaling")
@@ -677,6 +701,23 @@ for k in ("smap", "solver"):
     print("       rank 8, N = 8, interface sizes %d..%d: error %s..%s" % (min(p * n for p, n in ISO), max(p * n for p, n in ISO), g(min(e8)), g(max(e8))))
     gr = [herr(k, NPYB, PB, 2 * N, r) / herr(k, NPYB, PB, N, r) for r in (8, 12) for N in NSB[:-1]]
     print("       growth per doubling of N (%s, p = %d, ranks 8/12): median x%.1f" % (leaves(NPYB).replace("$\\times$", "x"), PB, np.median(gr)))
+print("fig 8c, run time compressed / dense at rank 8 (S-maps alone | HBS solver), N = %s:" % "/".join(map(str, NLS)))
+_sm = []
+for p, n in ISO:
+    d_ = [one(sweep="rankiso", npy=n, p=p, N=N, kind="rb") for N in NLS]
+    s_ = [one(sweep="rankiso", npy=n, p=p, N=N, kind="smap", rk=8) for N in NLS]
+    v_ = [one(sweep="rankiso", npy=n, p=p, N=N, solver="rbhbs", rk=int(1.5 * p), rbrk=8) for N in NLS]
+    f_ = lambda xs: " / ".join(("%.2f" % np.mean(ratios(x)) + ("[%.2f-%.2f]" % (min(ratios(x)), max(ratios(x))) if len(ratios(x)) > 1 else ""))
+                               if x and d else "  - " for x, d in zip(xs, d_))
+    _sm += [v for x, d in zip(s_, d_) if x and d for v in ratios(x)]
+    print("  p=%2d %8s interface %4d%s: %s | %s" % (p, leaves(n).replace("$\\times$", "x"), p * n,
+          " (larger runs)" if (d_[0] or {}).get("big") else "", f_(s_), f_(v_)))
+print("  S-maps alone, all layouts and N above: %.2f..%.2f   ([a-b] = range over repeated runs, value = their mean)" % (min(_sm), max(_sm)))
+print("S-map assembly at N = 8, dense vs rank-8 S-maps [s] (the setup phase where the two differ; factor/keep and step times agree):")
+for p, n in ISO:
+    d, s = one(sweep="rankiso", npy=n, p=p, N=8, kind="rb"), one(sweep="rankiso", npy=n, p=p, N=8, kind="smap", rk=8)
+    print("  p=%2d %8s interface %4d: %6.1f vs %6.1f (x%.2f), dense assembly %4.1f%% of its run time; step %.3f vs %.3f s" % (
+        p, leaves(n).replace("$\\times$", "x"), p * n, d["asm"], s["asm"], d["asm"] / s["asm"], 100 * d["asm"] / d["wall"], d["step"], s["step"]))
 print("repeated compressed runs (solver sweep RK = RB_RK = 12 vs rankiso solver:12, p = 8, same settings):")
 for n in NPYS:
     for N in NSOF(n):
