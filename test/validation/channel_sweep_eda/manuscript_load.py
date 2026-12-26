@@ -27,6 +27,14 @@ default channel_sweep_eda_out/merged_novtx/.
                           with its own sweep*.out): only their wall times are read,
                           into wall_reps = [first run, repeats...] of the matching
                           row (fig 8c plots the mean ratio and the range)
+  SSLABLU_MS_RANKISO_BIG_FIX  reruns after the HBStorch._left_sv_host fix (default
+                          rankiso_fixcheck; central_ridge_runs/run_fixcheck.sh).
+                          A run there replaces the larger-layout row of the same
+                          name, and that row's repeats come only from <that dir>_rep*
+                          (pre-fix repeats are dropped: the bug corrupted the
+                          p=8 704x352 N=8 HBS-solver runs, see
+                          central_ridge_runs/debug_p8x/NOTES_mkl_thread_bug.md).
+                          Main-sweep layouts in it are ignored. 'none' turns it off
 Every run directory needs a wall time from one of its preset's files.
 """
 import glob, os, re, pickle
@@ -91,15 +99,16 @@ def wall_times(out):
     return W
 
 
-rows = []
-for sweep, root, outs, big in SOURCES:
+def merged_walls(outs):
     W = {}
     for _o in outs:
         for k, t in wall_times(_o).items():
             if t is not None or k not in W:
                 W[k] = t
-    logs = {os.path.basename(l): l for l in glob.glob(root + "/logs/**/*.log", recursive=True)}
-    for d in sorted(glob.glob(root + "/run_sslablu_channel_*_nsteps800_*")):
+    return W
+
+
+def load_run(d, sweep, big, root, outs, W, logs):
         S = np.load(d + "/channel_timestep_ssh.npz")
         r = dict(sweep=sweep, big=big, root=root, dir=os.path.basename(d),
                  p=int(S["p"]), N=int(S["N"]), npx=int(S["npan_x"]), npy=int(S["npan_y"]),
@@ -130,25 +139,43 @@ for sweep, root, outs, big in SOURCES:
         if W.get(key) is None:
             raise SystemExit("%s/%s has no wall time in %s" % (root, r["dir"], outs))
         r["wall"] = W[key]
-        rows.append(r)
+        return r
+
+
+rows = []
+for sweep, root, outs, big in SOURCES:
+    W = merged_walls(outs)
+    logs = {os.path.basename(l): l for l in glob.glob(root + "/logs/**/*.log", recursive=True)}
+    for d in sorted(glob.glob(root + "/run_sslablu_channel_*_nsteps800_*")):
+        rows.append(load_run(d, sweep, big, root, outs, W, logs))
+FIX = os.environ.get("SSLABLU_MS_RANKISO_BIG_FIX", _default_root("rankiso_fixcheck"))
+FIXED = []
+if FIX != "none" and os.path.isdir(FIX):
+    _outs = sorted(glob.glob(FIX + "/sweep*.out"))
+    _W = merged_walls(_outs)
+    _logs = {os.path.basename(l): l for l in glob.glob(FIX + "/logs/**/*.log", recursive=True)}
+    for i, r in enumerate(rows):
+        d = FIX + "/" + r["dir"]
+        if r["big"] and os.path.exists(d + "/channel_timestep_ssh.npz"):
+            rows[i] = load_run(d, r["sweep"], True, FIX, _outs, _W, _logs)
+            rows[i]["fixed"] = True
+            FIXED.append(r["dir"])
 REPS = sorted(d for pat in os.environ.get("SSLABLU_MS_RANKISO_BIG_REPS", BIG + "_rep*").split(",") if pat
               for d in glob.glob(pat.strip()) if os.path.isdir(d))
+FIX_REPS = sorted(d for d in glob.glob(FIX + "_rep*") if os.path.isdir(d)) if FIXED else []
 for r in rows:
     r["wall_reps"] = [r["wall"]]
-for _d in REPS:
-    W = {}
-    for _o in sorted(glob.glob(_d + "/sweep*.out")):
-        for k, t in wall_times(_o).items():
-            if t is not None or k not in W:
-                W[k] = t
+for _d, _fixed in [(d, False) for d in REPS] + [(d, True) for d in FIX_REPS]:
+    W = merged_walls(sorted(glob.glob(_d + "/sweep*.out")))
     for r in rows:
-        if r["big"]:
+        if r["big"] and r.get("fixed", False) == _fixed:
             t = W.get((r["p"], r["N"], r["npx"], r["npy"], r["solver"], r["rk"], r["rbrk"]))
             done = glob.glob(_d + "/" + r["dir"] + "/channel_timestep_ssh.npz")
             if t is not None and done:
                 r["wall_reps"].append(t)
-pickle.dump(dict(rows=rows, roots=ROOTS, outs=OUTS, big=(BIG, BIG_OUTS) if SOURCES[-1][3] else None), open(ROWS_PKL, "wb"))
+pickle.dump(dict(rows=rows, roots=ROOTS, outs=OUTS, fixed=(FIX, FIXED), big=(BIG, BIG_OUTS) if SOURCES[-1][3] else None), open(ROWS_PKL, "wb"))
 print(len(rows), "runs", {s: sum(r["sweep"] == s and not r["big"] for r in rows) for s in ROOTS},
       "+ %d larger rankiso layouts from %s (%d with repeats in %s)" % (sum(r["big"] for r in rows), BIG,
           sum(len(r["wall_reps"]) > 1 for r in rows), REPS) if SOURCES[-1][3] else "",
+      "; %d replaced by post-fix reruns in %s" % (len(FIXED), FIX) if FIXED else "",
       "from", OUTS, "->", ROWS_PKL)
