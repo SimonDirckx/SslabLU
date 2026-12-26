@@ -254,6 +254,8 @@ else:
     OMEGA = np.sqrt(N2) * KX / np.sqrt(KX ** 2 + MZ ** 2)
     OMEGA_HYDRO = np.sqrt(N2) * KX / MZ
 PERIOD = 2.0 * np.pi / OMEGA
+# largest speed of the exact wave (any phase): the amplitude diagnostic's scale
+SPEED_AMP = GRAV * AMP * KX / OMEGA if CASE == "surface" else AMP * max(1.0, MZ / KX)
 T_END = PERIODS * PERIOD
 
 
@@ -911,6 +913,10 @@ class SliceModel:
         out = {"err_" + k: (e[k] / m[k] if m[k] > 0 else 0.0) for k in e}
         out.update({"div_" + k: v / scale for k, v in div.items()})
         out.update(w_bot=wbot / umax, jump_x=jx / umax, jump_z=jz / umax, copy_mis=mis / umax)
+        # amplitude over ALL nodes (corners included), relative to the exact
+        # wave's speed amplitude: bounded for a stable run, whatever the phase error
+        out.update(amp=max(max(np.abs(a_).max() for a_ in self.u),
+                           max(np.abs(a_).max() for a_ in self.w)) / SPEED_AMP)
         return out
 
     def run(self, dt, nsteps, keep=False):
@@ -997,7 +1003,7 @@ hist = mod.run(dt, NSTEPS, keep=True)
 t_run = time.perf_counter() - tic
 final = hist[-1]
 cols = ["err_u", "err_w", "err_p", "err_b", "err_eta", "div_pre", "div_int", "div_xedge", "div_zedge",
-        "div_corner", "w_bot", "jump_x", "jump_z", "copy_mis", "nh_frac", "t_rhs", "t_slv", "t_rec"]
+        "div_corner", "w_bot", "jump_x", "jump_z", "copy_mis", "amp", "nh_frac", "t_rhs", "t_slv", "t_rec"]
 tt = dt * np.arange(1, NSTEPS + 1)
 diag = np.column_stack([tt] + [[h[c] for h in hist] for c in cols])
 np.savetxt(outpath("slice_timestep_diag.csv"), diag, delimiter=",",
@@ -1047,6 +1053,8 @@ if SPLIT:
 print("normal-velocity jump across leaf edges (x / z) = ",
       '%.3E / %.3E' % (worst["jump_x"], worst["jump_z"]))
 print("overlapping-slab copy mismatch = ", '%.3E' % worst["copy_mis"])
+print("max speed / exact wave amplitude: worst step / last step = ",
+      '%.6f / %.6f' % (worst["amp"], final["amp"]))
 print("per-step rhs / solve / reconstruct (median) = ",
       '%.2E / %.2E / %.2E s' % tuple(np.median([h[c] for h in hist]) for c in ("t_rhs", "t_slv", "t_rec")))
 print("run wall time            = ", '%.2f s' % t_run)
